@@ -226,7 +226,7 @@ final class NotificationAlertPresenter {
         let rows = importantRows.isEmpty && layoutEditing
             ? [ImportantRow(id: "preview", appName: "WinTaskbar", title: NSLocalizedString("Important message", comment: "Layout preview"), body: NSLocalizedString("Messages appear here.", comment: "Layout preview"), receivedAt: Date())]
             : importantRows
-        let view = NotificationImportantOverlay(rows: rows, icons: rows.map { appIcon($0.appName) },
+        let view = NotificationImportantOverlay(rows: rows, messageCount: importantRows.count,
             editing: layoutEditing, onOpen: { [weak self] id in self?.onImportantOpen?(id) },
             onDismiss: { [weak self] id in
                 guard id != "preview" else { return }
@@ -247,7 +247,9 @@ final class NotificationAlertPresenter {
         if let hosting = panel.contentView as? NSHostingView<NotificationImportantOverlay> {
             hosting.rootView = view
         } else {
-            panel.contentView = NSHostingView(rootView: view)
+            let hosting = NSHostingView(rootView: view)
+            hosting.sizingOptions = []
+            panel.contentView = hosting
         }
         if importantPanel == nil { position(panel, kind: .important) }
         importantPanel = panel
@@ -270,7 +272,6 @@ final class NotificationAlertPresenter {
         func height(for count: Int) -> CGFloat {
             if count <= importantMeasurements.count { return importantMeasurements[count - 1].height }
             var measuredView = view
-            measuredView.measuring = true
             measuredView.measuredRowCount = count
             let root = AnyView(measuredView.frame(width: width).fixedSize(horizontal: false, vertical: true))
             let measurement: NSHostingView<AnyView>
@@ -490,12 +491,6 @@ final class NotificationAlertPresenter {
             alert.runModal()
         }
     }
-
-    private func appIcon(_ name: String) -> NSImage {
-        NSWorkspace.shared.runningApplications.first {
-            $0.localizedName?.localizedCaseInsensitiveCompare(name) == .orderedSame
-        }?.icon ?? NSImage(systemSymbolName: "app.fill", accessibilityDescription: nil) ?? NSImage()
-    }
 }
 
 private final class NotificationAlertPanel: NSPanel {
@@ -622,9 +617,8 @@ private extension VerticalAlignment {
 
 private struct NotificationImportantOverlay: View {
     let rows: [NotificationAlertPresenter.ImportantRow]
-    let icons: [NSImage]
+    let messageCount: Int
     let editing: Bool
-    var measuring = false
     var measuredRowCount: Int?
     let onOpen: (String) -> Void
     let onDismiss: (String) -> Void
@@ -638,10 +632,18 @@ private struct NotificationImportantOverlay: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                HStack {
-                    Text(NSLocalizedString("Important messages", comment: "Notification list title"))
-                        .font(.headline)
-                    Spacer()
+                HStack(spacing: 0) {
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        Text(NSLocalizedString("Important messages", comment: "Notification list title"))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                        Text(verbatim: "(\(messageCount.formatted()))")
+                            .monospacedDigit()
+                            .fixedSize()
+                    }
+                    .font(.headline)
+                    .accessibilityElement(children: .combine)
+                    Spacer(minLength: 0)
                 }
                 .padding(12)
                 .overlay(NotificationImportantTitleDrag(onMoved: onMove))
@@ -652,11 +654,16 @@ private struct NotificationImportantOverlay: View {
                 }
             }
             Divider()
-            if measuring {
-                messageList
+            if let measuredRowCount {
+                VStack(spacing: 0) {
+                    messageRows(rows.prefix(measuredRowCount))
+                }
             } else {
                 ScrollView {
-                    messageList.background(NotificationImportantScrollStyle())
+                    LazyVStack(spacing: 0) {
+                        messageRows(rows[...])
+                    }
+                    .background(NotificationImportantScrollStyle())
                 }
                 .coordinateSpace(name: "importantMessageList")
                 .onContinuousHover(coordinateSpace: .named("importantMessageList")) { phase in
@@ -688,14 +695,22 @@ private struct NotificationImportantOverlay: View {
         .padding(4)
     }
 
-    private var messageList: some View {
-        VStack(spacing: 0) {
-            ForEach(Array(rows.prefix(measuredRowCount ?? rows.count).enumerated()), id: \.element.id) { index, row in
+    private func messageRows(_ displayedRows: ArraySlice<NotificationAlertPresenter.ImportantRow>) -> some View {
+        let lastID = displayedRows.last?.id
+        return ForEach(displayedRows) { row in
+            VStack(spacing: 0) {
                 let showsClose = !editing && hoveredRowID == row.id
                 ZStack(alignment: Alignment(horizontal: .trailing, vertical: .importantMessageHeader)) {
                     Button { onOpen(row.id) } label: {
                         HStack(alignment: .top, spacing: 10) {
-                            Image(nsImage: icons[index]).resizable().frame(width: 28, height: 28)
+                            Group {
+                                if measuredRowCount == nil {
+                                    NotificationImportantAppIcon(appName: row.appName)
+                                } else {
+                                    Color.clear
+                                }
+                            }
+                            .frame(width: 28, height: 28)
                             VStack(alignment: .leading, spacing: 3) {
                                 HStack(alignment: .center, spacing: 8) {
                                     Text(row.title.isEmpty ? row.appName : row.title)
@@ -743,14 +758,14 @@ private struct NotificationImportantOverlay: View {
                     }
                 }
                 .background {
-                    if !measuring {
+                    if measuredRowCount == nil {
                         GeometryReader { geometry in
                             Color.clear.preference(key: NotificationImportantRowFrames.self,
                                                    value: [row.id: geometry.frame(in: .named("importantMessageList"))])
                         }
                     }
                 }
-                if index < (measuredRowCount ?? rows.count) - 1 { Divider().padding(.leading, 50) }
+                if row.id != lastID { Divider().padding(.leading, 50) }
             }
         }
     }
@@ -759,9 +774,20 @@ private struct NotificationImportantOverlay: View {
         // Both the pointer and row bounds use the stationary scroll viewport's coordinates.
         // Re-evaluate after layout even when the pointer has not moved.
         let rowID = hoverTracking.location.flatMap { point in
-            rows.first { hoverTracking.rowFrames[$0.id]?.contains(point) == true }?.id
+            hoverTracking.rowFrames.first { $0.value.contains(point) }?.key
         }
         if hoveredRowID != rowID { hoveredRowID = rowID }
+    }
+}
+
+private struct NotificationImportantAppIcon: View {
+    let appName: String
+
+    var body: some View {
+        let icon = NSWorkspace.shared.runningApplications.first {
+            $0.localizedName?.localizedCaseInsensitiveCompare(appName) == .orderedSame
+        }?.icon ?? NSImage(systemSymbolName: "app.fill", accessibilityDescription: nil) ?? NSImage()
+        Image(nsImage: icon).resizable()
     }
 }
 
