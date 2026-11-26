@@ -84,7 +84,7 @@ final class SystemNotificationService: ObservableObject {
         ) { [weak self] _ in MainActor.assumeIsolated {
             guard let self else { return }
             self.captureWorker.restoreBanners()
-            self.presenter.configure(self.configuration.presentation)
+            self.presenter.configure(self.configuration.presentation, screenParametersChanged: true)
             self.syncAlertLists()
             self.layout()
         } })

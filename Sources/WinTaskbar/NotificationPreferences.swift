@@ -150,6 +150,7 @@ struct NotificationPresentationPreferences: Codable, Equatable {
     var countdownY: Double = 0.7
     var importantX: Double = 0.8
     var importantY: Double = 0.35
+    var importantDisplayUUID: String?
     var importantWidth: Double = 380
     var importantHeight: Double = 360
     var centerFontSize: Double = 22

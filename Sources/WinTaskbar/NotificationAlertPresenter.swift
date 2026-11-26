@@ -1,4 +1,5 @@
 import AppKit
+import CoreGraphics
 import SwiftUI
 
 /// Owns only on-screen notification views. The service owns their in-memory contents.
@@ -42,6 +43,7 @@ final class NotificationAlertPresenter {
     private let speechSynthesizer = NSSpeechSynthesizer()
     private var layoutEditing = false
     private var suspended = false
+    private var movingImportant = false
     private var moveSession: LayoutPointerSession?
     private var resizeSession: LayoutPointerSession?
 
@@ -65,9 +67,9 @@ final class NotificationAlertPresenter {
     }
 
     private enum TextKind: Hashable { case center, large }
-    private enum PanelKind { case center, large, countdown, important }
+    private enum PanelKind { case center, large, countdown }
 
-    func configure(_ value: NotificationPresentationPreferences) {
+    func configure(_ value: NotificationPresentationPreferences, screenParametersChanged: Bool = false) {
         let old = preferences
         preferences = value
         for (kind, panel) in textPanels {
@@ -80,15 +82,12 @@ final class NotificationAlertPresenter {
             position(panel, kind: kind == .center ? .center : .large)
             applyLevel(to: panel)
         }
-        if let importantPanel {
-            if old.importantWidth != value.importantWidth || old.importantHeight != value.importantHeight {
-                renderImportant()
-            }
-            if old.importantX != value.importantX || old.importantY != value.importantY {
-                position(importantPanel, kind: .important)
-            }
-            applyLevel(to: importantPanel)
+        let repositionImportant = screenParametersChanged || old.importantDisplayUUID != value.importantDisplayUUID
+            || old.importantX != value.importantX || old.importantY != value.importantY
+        if repositionImportant || old.importantWidth != value.importantWidth || old.importantHeight != value.importantHeight {
+            renderImportant(reposition: repositionImportant)
         }
+        if let importantPanel { applyLevel(to: importantPanel) }
         if let countdownPanel { position(countdownPanel, kind: .countdown); applyLevel(to: countdownPanel) }
     }
 
@@ -177,6 +176,7 @@ final class NotificationAlertPresenter {
     func setSuspended(_ value: Bool) {
         suspended = value
         if value {
+            movingImportant = false
             moveSession = nil
             resizeSession = nil
             glow.stop()
@@ -192,6 +192,7 @@ final class NotificationAlertPresenter {
     }
 
     func stop() {
+        movingImportant = false
         moveSession = nil
         resizeSession = nil
         glow.stop()
@@ -213,10 +214,12 @@ final class NotificationAlertPresenter {
         layoutEditing = false
     }
 
-    private func renderImportant() {
-        guard !suspended, !importantRows.isEmpty || layoutEditing else {
+    private func renderImportant(reposition: Bool = false, on screen: NSScreen? = nil) {
+        guard !suspended, !importantRows.isEmpty || layoutEditing, let screen = screen ?? importantScreen else {
             importantPanel?.close()
             importantPanel = nil
+            movingImportant = false
+            resizeSession = nil
             importantMeasurementView = nil
             importantMeasurementWidth = nil
             importantMeasurements.removeAll()
@@ -232,18 +235,24 @@ final class NotificationAlertPresenter {
                 guard id != "preview" else { return }
                 self?.onImportantDismiss?(id)
             }, onClear: { [weak self] in self?.onImportantClear?() },
-            onMove: { [weak self] in self?.saveImportantPosition() },
+            onMove: { [weak self] origin, dropLocation in self?.moveImportant(to: origin, dropLocation: dropLocation) },
             onResize: { [weak self] delta, ended in self?.resizeImportant(delta: delta, ended: ended) })
-        let width = CGFloat(preferences.importantWidth)
-        let visibleFrame = (panel.screen ?? NSScreen.screens.first)?.visibleFrame
-        let screenHeight = visibleFrame?.height ?? CGFloat(preferences.importantHeight)
-        let defaultHeight = min(CGFloat(preferences.importantHeight), screenHeight)
-        let height = layoutEditing ? defaultHeight
-            : importantHeight(view, width: width, defaultHeight: defaultHeight, screenHeight: screenHeight)
-        let top = panel.frame.maxY
-        let bottom = max(top - height, visibleFrame?.minY ?? top - height)
-        let left = visibleFrame.map { min(max(panel.frame.minX, $0.minX), $0.maxX - width) } ?? panel.frame.minX
-        panel.setFrame(NSRect(x: left, y: bottom, width: width, height: height), display: true)
+        if !movingImportant, resizeSession?.panel !== panel {
+            let area = screen.visibleFrame
+            let width = min(CGFloat(preferences.importantWidth), area.width)
+            let defaultHeight = min(CGFloat(preferences.importantHeight), area.height)
+            let height = layoutEditing ? defaultHeight
+                : importantHeight(view, width: width, defaultHeight: defaultHeight, screenHeight: area.height)
+            let origin: NSPoint
+            if importantPanel == nil || reposition {
+                origin = NSPoint(x: area.minX + preferences.importantX * area.width - width / 2,
+                                 y: area.minY + preferences.importantY * area.height - height / 2)
+            } else {
+                origin = NSPoint(x: panel.frame.minX, y: panel.frame.maxY - height)
+            }
+            let frame = NSRect(origin: origin, size: NSSize(width: width, height: height))
+            panel.setFrame(fitImportantFrame(frame, in: area), display: true)
+        }
         if let hosting = panel.contentView as? NSHostingView<NotificationImportantOverlay> {
             hosting.rootView = view
         } else {
@@ -251,7 +260,6 @@ final class NotificationAlertPresenter {
             hosting.sizingOptions = []
             panel.contentView = hosting
         }
-        if importantPanel == nil { position(panel, kind: .important) }
         importantPanel = panel
         panel.orderFrontRegardless()
     }
@@ -351,7 +359,6 @@ final class NotificationAlertPresenter {
         case .center: point = NSPoint(x: preferences.centerX, y: preferences.centerY)
         case .large: point = NSPoint(x: preferences.largeX, y: preferences.largeY)
         case .countdown: point = NSPoint(x: preferences.countdownX, y: preferences.countdownY)
-        case .important: point = NSPoint(x: preferences.importantX, y: preferences.importantY)
         }
         let frame = screen.visibleFrame
         let x = frame.minX + point.x * frame.width - panel.frame.width / 2
@@ -361,7 +368,7 @@ final class NotificationAlertPresenter {
     }
 
     private func move(_ kind: PanelKind, delta: CGSize, ended: Bool) {
-        guard layoutEditing || kind == .important, let panel = panel(for: kind), let screen = NSScreen.screens.first else { return }
+        guard layoutEditing, let panel = panel(for: kind), let screen = NSScreen.screens.first else { return }
         let mouse = NSEvent.mouseLocation
         if moveSession?.panel !== panel {
             moveSession = LayoutPointerSession(panel: panel, firstTranslation: delta, mouse: mouse)
@@ -379,21 +386,51 @@ final class NotificationAlertPresenter {
         case .center: preferences.centerX = x; preferences.centerY = y
         case .large: preferences.largeX = x; preferences.largeY = y
         case .countdown: preferences.countdownX = x; preferences.countdownY = y
-        case .important: preferences.importantX = x; preferences.importantY = y
         }
         onLayoutChanged?(preferences)
     }
 
-    private func saveImportantPosition() {
-        guard let panel = importantPanel, let screen = NSScreen.screens.first else { return }
-        let frame = screen.visibleFrame
-        preferences.importantX = (panel.frame.midX - frame.minX) / frame.width
-        preferences.importantY = (panel.frame.midY - frame.minY) / frame.height
+    private var importantScreen: NSScreen? {
+        let screens = NSScreen.screens
+        if let uuid = preferences.importantDisplayUUID,
+           let screen = screens.first(where: { displayUUID(for: $0) == uuid }) {
+            return screen
+        }
+        return screens.first
+    }
+
+    private func displayUUID(for screen: NSScreen) -> String? {
+        let key = NSDeviceDescriptionKey("NSScreenNumber")
+        guard let displayID = screen.deviceDescription[key] as? CGDirectDisplayID,
+              let uuid = CGDisplayCreateUUIDFromDisplayID(displayID)?.takeRetainedValue() else { return nil }
+        return CFUUIDCreateString(nil, uuid) as String
+    }
+
+    private func fitImportantFrame(_ frame: NSRect, in area: NSRect) -> NSRect {
+        NSRect(x: min(max(frame.minX, area.minX), area.maxX - frame.width),
+               y: min(max(frame.minY, area.minY), area.maxY - frame.height),
+               width: frame.width, height: frame.height)
+    }
+
+    private func moveImportant(to origin: NSPoint, dropLocation: NSPoint?) {
+        guard let panel = importantPanel, !suspended else { return }
+        panel.setFrameOrigin(origin)
+        movingImportant = dropLocation == nil
+        guard let dropLocation, let screen = NSScreen.screens.first(where: { $0.frame.contains(dropLocation) })
+            ?? panel.screen ?? importantScreen else { return }
+        preferences.importantDisplayUUID = displayUUID(for: screen)
+        renderImportant(on: screen)
+        updateImportantPosition(panel.frame, in: screen.visibleFrame)
         onLayoutChanged?(preferences)
     }
 
+    private func updateImportantPosition(_ frame: NSRect, in area: NSRect) {
+        preferences.importantX = (frame.midX - area.minX) / area.width
+        preferences.importantY = (frame.midY - area.minY) / area.height
+    }
+
     private func resizeImportant(delta: CGSize, ended: Bool) {
-        guard layoutEditing, let panel = importantPanel, let screen = NSScreen.screens.first else { return }
+        guard layoutEditing, let panel = importantPanel, let screen = importantScreen else { return }
         let mouse = NSEvent.mouseLocation
         if resizeSession?.panel !== panel {
             resizeSession = LayoutPointerSession(panel: panel, firstTranslation: delta, mouse: mouse)
@@ -401,17 +438,18 @@ final class NotificationAlertPresenter {
         guard let session = resizeSession else { return }
         let start = session.frame
         let displacement = session.displacement(to: mouse)
-        let size = NSSize(width: min(800, max(240, start.width + displacement.x)),
-                          height: min(700, max(150, start.height - displacement.y)))
-        panel.setFrame(NSRect(x: start.minX, y: start.maxY - size.height,
-                              width: size.width, height: size.height), display: true)
+        let area = screen.visibleFrame
+        let size = NSSize(width: min(800, area.width, max(240, start.width + displacement.x)),
+                          height: min(700, area.height, max(150, start.height - displacement.y)))
+        let frame = NSRect(x: start.minX, y: start.maxY - size.height, width: size.width, height: size.height)
+        panel.setFrame(fitImportantFrame(frame, in: area), display: true)
         guard ended else { return }
         resizeSession = nil
         preferences.importantWidth = size.width
         preferences.importantHeight = size.height
-        let frame = screen.visibleFrame
-        preferences.importantX = (panel.frame.midX - frame.minX) / frame.width
-        preferences.importantY = (panel.frame.midY - frame.minY) / frame.height
+        if preferences.importantDisplayUUID == nil || preferences.importantDisplayUUID == displayUUID(for: screen) {
+            updateImportantPosition(panel.frame, in: area)
+        }
         onLayoutChanged?(preferences)
     }
 
@@ -420,7 +458,6 @@ final class NotificationAlertPresenter {
         case .center: return textPanels[.center]
         case .large: return textPanels[.large]
         case .countdown: return countdownPanel
-        case .important: return importantPanel
         }
     }
 
@@ -623,7 +660,7 @@ private struct NotificationImportantOverlay: View {
     let onOpen: (String) -> Void
     let onDismiss: (String) -> Void
     let onClear: () -> Void
-    let onMove: () -> Void
+    let onMove: (NSPoint, NSPoint?) -> Void
     let onResize: (CGSize, Bool) -> Void
     @State private var hoveredRowID: String?
     @State private var hoverTracking = NotificationImportantHoverTracking()
@@ -824,7 +861,7 @@ private struct NotificationImportantButtonStyle: ButtonStyle {
 }
 
 private struct NotificationImportantTitleDrag: NSViewRepresentable {
-    let onMoved: () -> Void
+    let onMoved: (NSPoint, NSPoint?) -> Void
 
     func makeNSView(context: Context) -> DragView {
         let view = DragView()
@@ -835,34 +872,35 @@ private struct NotificationImportantTitleDrag: NSViewRepresentable {
     func updateNSView(_ nsView: DragView, context: Context) { nsView.onMoved = onMoved }
 
     final class DragView: NSView {
-        var onMoved: (() -> Void)?
+        var onMoved: ((NSPoint, NSPoint?) -> Void)?
         private var start: (frame: NSRect, mouse: NSPoint)?
+        private var didDrag = false
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
         override func mouseDown(with event: NSEvent) {
             guard let window else { return }
             start = (window.frame, window.convertPoint(toScreen: event.locationInWindow))
+            didDrag = false
         }
 
-        override func mouseDragged(with event: NSEvent) { updateDrag(event) }
+        override func mouseDragged(with event: NSEvent) {
+            didDrag = true
+            updateDrag(event, ended: false)
+        }
 
         override func mouseUp(with event: NSEvent) {
-            guard start != nil else { return }
-            updateDrag(event)
+            if didDrag { updateDrag(event, ended: true) }
             start = nil
-            onMoved?()
         }
 
-        private func updateDrag(_ event: NSEvent) {
-            guard let start, let window, let screen = window.screen else { return }
+        private func updateDrag(_ event: NSEvent, ended: Bool) {
+            guard let start, let window else { return }
             // Use the event's screen position, not the live pointer, which may belong to
             // another input source or have advanced while the event was queued.
             let mouse = window.convertPoint(toScreen: event.locationInWindow)
-            let area = screen.visibleFrame
             let x = start.frame.minX + mouse.x - start.mouse.x
             let y = start.frame.minY + mouse.y - start.mouse.y
-            window.setFrameOrigin(NSPoint(x: min(max(x, area.minX), area.maxX - window.frame.width),
-                                          y: min(max(y, area.minY), area.maxY - window.frame.height)))
+            onMoved?(NSPoint(x: x, y: y), ended ? mouse : nil)
         }
     }
 }
