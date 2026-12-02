@@ -2,6 +2,12 @@
 
 All notable changes to WinTaskbar for macOS are documented here.
 
+## [0.0.46] - 2026-12-02
+
+### Fixed
+
+- Using Win+Space to switch input sources in a text field no longer also opens or closes the Start menu.
+
 ## [0.0.45] - 2026-12-02
 
 ### Added

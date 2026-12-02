@@ -553,6 +553,9 @@ final class GlobalHotkeysService: ObservableObject {
 
     fileprivate func handle(id: Int) {
         if altTabTrackingEnabled, altTabHotKeyIDs.contains(id) {
+            if altTabModifier.eventModifier == windowsKeyMapping.eventModifier {
+                windowsKeyGesture.keyDown()
+            }
             let hidFlags = CGEventSource.flagsState(.hidSystemState)
             let action = altTabGesture.press(
                 reverse: id == Self.altTabReverseHotKeyID,
@@ -575,6 +578,11 @@ final class GlobalHotkeysService: ObservableObject {
             return
         }
         guard let configuration = configurationByHotKeyID[id] else { return }
+        // Registered hotkeys can consume the keyDown before the session event tap sees it.
+        let modifiers = configuration.resolvedShortcut(mapping: windowsKeyMapping).modifiers
+        if modifiers & windowsKeyMapping.carbonModifier != 0 {
+            windowsKeyGesture.keyDown()
+        }
         if windowsSpaceTrackingEnabled,
            configuration.usesWindowsKey,
            configuration.action == .toggleInputSources {
