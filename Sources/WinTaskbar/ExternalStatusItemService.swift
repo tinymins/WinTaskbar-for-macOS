@@ -921,7 +921,8 @@ final class ExternalStatusItemService: NSObject, ObservableObject {
         at point: CGPoint,
         target: ClickTarget
     ) async -> Bool {
-        guard target.frame.contains(point),
+        guard EventSynthesisPermission.canSynthesizeEvents,
+              target.frame.contains(point),
               let originalPointerLocation = CGEvent(source: nil)?.location,
               let source = CGEventSource(stateID: .hidSystemState) else { return false }
 

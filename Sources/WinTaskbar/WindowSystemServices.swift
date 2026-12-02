@@ -252,7 +252,10 @@ final class WindowActivationService {
     ) {
         guard let match = matchingWindow(for: window) else { return }
         pendingMinimizations[window.ownerPID] = Task { @MainActor in
-            let snapshot = await windowsService.captureService.capture(for: window)
+            let snapshot = await windowsService.captureService.capture(
+                for: window,
+                fullResolution: true
+            )
             guard !Task.isCancelled else { return }
             pendingMinimizations.removeValue(forKey: window.ownerPID)
             minimizeTransitionAnimator.minimize(
@@ -298,6 +301,7 @@ final class WindowActivationService {
     func openNewWindow(_ item: TaskbarItem) {
         if item.isRunning {
             NSRunningApplication(processIdentifier: item.processIdentifier ?? 0)?.activate(options: [.activateIgnoringOtherApps])
+            guard EventSynthesisPermission.canSynthesizeEvents else { return }
             let source = CGEventSource(stateID: .hidSystemState)
             let down = CGEvent(keyboardEventSource: source, virtualKey: 45, keyDown: true)
             let up = CGEvent(keyboardEventSource: source, virtualKey: 45, keyDown: false)
@@ -363,42 +367,93 @@ final class WindowActivationService {
     }
 }
 
+enum WindowThumbnailDownsampler {
+    static let maxPixelDimension = 720
+
+    static func downsampleIfNeeded(
+        _ image: CGImage,
+        maxPixelDimension: Int = maxPixelDimension
+    ) -> CGImage {
+        let width = image.width
+        let height = image.height
+        let longestEdge = max(width, height)
+        guard longestEdge > maxPixelDimension, maxPixelDimension > 0 else { return image }
+        let scale = Double(maxPixelDimension) / Double(longestEdge)
+        let targetWidth = max(1, Int((Double(width) * scale).rounded()))
+        let targetHeight = max(1, Int((Double(height) * scale).rounded()))
+        guard let context = CGContext(
+            data: nil,
+            width: targetWidth,
+            height: targetHeight,
+            bitsPerComponent: 8,
+            bytesPerRow: targetWidth * 4,
+            space: image.colorSpace ?? CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            return image
+        }
+        context.interpolationQuality = .medium
+        context.draw(image, in: CGRect(x: 0, y: 0, width: targetWidth, height: targetHeight))
+        return context.makeImage() ?? image
+    }
+}
+
 @MainActor
 final class WindowThumbnailCache {
+    static let defaultMaxEntries = 48
+
+    private let maxEntries: Int
     private var images: [CGWindowID: NSImage] = [:]
+    private var accessOrder: [CGWindowID] = []
+
+    init(maxEntries: Int = defaultMaxEntries) {
+        self.maxEntries = max(1, maxEntries)
+    }
 
     func cachedImage(for windowID: CGWindowID) -> NSImage? {
-        images[windowID]
+        guard let image = images[windowID] else { return nil }
+        touch(windowID)
+        return image
+    }
+
+    func contains(_ windowID: CGWindowID) -> Bool {
+        images[windowID] != nil
     }
 
     func store(_ image: NSImage, for windowID: CGWindowID) {
         images[windowID] = image
+        touch(windowID)
+        evictIfNeeded()
     }
 
     func image(for windowID: CGWindowID, capture: () -> NSImage?) -> NSImage? {
-        if let image = images[windowID] { return image }
+        if let image = cachedImage(for: windowID) { return image }
         return refreshImage(for: windowID, capture: capture)
     }
 
     func refreshImage(for windowID: CGWindowID, capture: () -> NSImage?) -> NSImage? {
         if let image = capture() {
-            images[windowID] = image
+            store(image, for: windowID)
             return image
         }
-        return images[windowID]
-    }
-
-    func removeClosedWindows() {
-        guard !images.isEmpty,
-              let windows = CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID)
-                as? [[String: Any]] else { return }
-        // Off-screen windows include minimized windows and windows on other Spaces.
-        let liveWindowIDs = Set(windows.compactMap { $0[kCGWindowNumber as String] as? CGWindowID })
-        removeClosedWindows(liveWindowIDs: liveWindowIDs)
+        return cachedImage(for: windowID)
     }
 
     func removeClosedWindows(liveWindowIDs: Set<CGWindowID>) {
         images = images.filter { liveWindowIDs.contains($0.key) }
+        accessOrder.removeAll { !liveWindowIDs.contains($0) }
+    }
+
+    private func touch(_ windowID: CGWindowID) {
+        accessOrder.removeAll { $0 == windowID }
+        accessOrder.append(windowID)
+    }
+
+    private func evictIfNeeded() {
+        while images.count > maxEntries, let oldest = accessOrder.first {
+            accessOrder.removeFirst()
+            images.removeValue(forKey: oldest)
+        }
     }
 }
 
@@ -416,25 +471,30 @@ enum WindowLiveSnapshotCapture {
     static func capture(
         windowID: CGWindowID,
         ownerPID: pid_t,
-        imageOptions: CGWindowImageOption = [.boundsIgnoreFraming, .bestResolution]
+        imageOptions: CGWindowImageOption = [.boundsIgnoreFraming, .bestResolution],
+        maxPixelDimension: Int? = nil
     ) -> WindowLiveSnapshot? {
-        guard let image = CGWindowListCreateImage(
-            .null,
-            .optionIncludingWindow,
-            windowID,
-            imageOptions
-        ),
-        let raw = CGWindowListCopyWindowInfo(
-            [.optionIncludingWindow, .excludeDesktopElements],
-            windowID
-        ) as? [[String: Any]],
-        let info = raw.first(where: { $0[kCGWindowNumber as String] as? CGWindowID == windowID }),
-        (info[kCGWindowOwnerPID as String] as? pid_t) == ownerPID,
-        (info[kCGWindowLayer as String] as? Int ?? 0) == 0,
-        let bounds = info[kCGWindowBounds as String] as? NSDictionary,
-        let frame = CGRect(dictionaryRepresentation: bounds),
-        frame.width > 0,
-        frame.height > 0 else { return nil }
+        guard CGPreflightScreenCaptureAccess(),
+              let rawImage = CGWindowListCreateImage(
+                  .null,
+                  .optionIncludingWindow,
+                  windowID,
+                  imageOptions
+              ),
+              let raw = CGWindowListCopyWindowInfo(
+                  [.optionIncludingWindow, .excludeDesktopElements],
+                  windowID
+              ) as? [[String: Any]],
+              let info = raw.first(where: { $0[kCGWindowNumber as String] as? CGWindowID == windowID }),
+              (info[kCGWindowOwnerPID as String] as? pid_t) == ownerPID,
+              (info[kCGWindowLayer as String] as? Int ?? 0) == 0,
+              let bounds = info[kCGWindowBounds as String] as? NSDictionary,
+              let frame = CGRect(dictionaryRepresentation: bounds),
+              frame.width > 0,
+              frame.height > 0 else { return nil }
+        let image = maxPixelDimension.map {
+            WindowThumbnailDownsampler.downsampleIfNeeded(rawImage, maxPixelDimension: $0)
+        } ?? rawImage
         return WindowLiveSnapshot(windowID: windowID, frame: frame, image: image)
     }
 }
@@ -637,11 +697,13 @@ final class WindowsService {
         focusedWindow: FocusedAccessibilityWindow?,
         fallbackFocusPID: pid_t?
     ) -> CachedWindowFilterResult {
-        captureService.removeClosedWindows()
         let windowList = Self.windowList()
         let candidates = Self.windowCandidates(forPIDs: pids, in: windowList ?? [])
         let liveWindowIDs = windowList.map { windows in
             Set(windows.compactMap { $0[kCGWindowNumber as String] as? CGWindowID })
+        }
+        if let liveWindowIDs {
+            captureService.removeClosedWindows(liveWindowIDs: liveWindowIDs)
         }
         let spaceSnapshot = WindowSpaceSnapshot()
         let hiddenPIDs = Set(pids.filter {
@@ -783,6 +845,9 @@ final class WindowsService {
             for pid in Array(self.windowsByPID.keys) {
                 let liveWindows = self.windowsByPID[pid]?.filter { liveWindowIDs.contains($0.windowID) } ?? []
                 self.windowsByPID[pid] = liveWindows.isEmpty ? nil : liveWindows
+            }
+            accessibilitySnapshotsByPID = accessibilitySnapshotsByPID.filter { pid, _ in
+                NSRunningApplication(processIdentifier: pid)?.isTerminated == false
             }
             captureService.removeClosedWindows(liveWindowIDs: liveWindowIDs)
         }

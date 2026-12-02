@@ -21,7 +21,7 @@ private final class MouseScrollRenderState: @unchecked Sendable {
         source?.userData = marker
     }
 
-    var canPost: Bool { source != nil }
+    var canPost: Bool { source != nil && EventSynthesisPermission.canSynthesizeEvents }
 
     func accept(event: CGEvent, targetPID: pid_t, windowNumber: Int64, x: Double, y: Double, isToDesk: Bool,
                 speed: Double, transition: Double) {
@@ -68,7 +68,8 @@ private final class MouseScrollRenderState: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         guard !idle else { return nil }
-        guard let frame = event?.copy(), let source,
+        guard EventSynthesisPermission.canSynthesizeEvents,
+              let frame = event?.copy(), let source,
               kill(targetPID, 0) == 0 || errno == EPERM else {
             clearLocked()
             return generation

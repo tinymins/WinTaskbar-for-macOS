@@ -271,20 +271,29 @@ final class LoginItemService: ObservableObject {
     }
 }
 
+enum EventSynthesisPermission {
+    nonisolated static var canSynthesizeEvents: Bool {
+        AXIsProcessTrusted() && CGPreflightPostEventAccess()
+    }
+}
+
 @MainActor
 final class PermissionsService: ObservableObject {
     static let shared = PermissionsService()
     @Published private(set) var accessibilityTrusted = false
+    @Published private(set) var eventSynthesisGranted = false
     @Published private(set) var screenRecordingGranted = false
 
     func refresh() {
         accessibilityTrusted = AXIsProcessTrusted()
+        eventSynthesisGranted = EventSynthesisPermission.canSynthesizeEvents
         screenRecordingGranted = CGPreflightScreenCaptureAccess()
     }
 
     func promptForAccessibility() {
         let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
         accessibilityTrusted = AXIsProcessTrustedWithOptions(options)
+        eventSynthesisGranted = accessibilityTrusted && CGPreflightPostEventAccess()
     }
 
     func requestScreenRecording() { screenRecordingGranted = CGRequestScreenCaptureAccess() }

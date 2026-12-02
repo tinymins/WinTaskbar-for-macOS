@@ -295,6 +295,7 @@ final class GlobalHotkeysService: ObservableObject {
     private var keyboardIdentificationOwners: Set<UUID> = []
     private var keyboardIdentificationHandler: ((UInt16, NSEvent.ModifierFlags) -> Void)?
     private var workspaceTerminationObserver: NSObjectProtocol?
+    private var applicationResignObserver: NSObjectProtocol?
     private var registrationRetryTask: Task<Void, Never>?
 
     private static let altTabForwardHotKeyID = Int(UInt32.max - 1)
@@ -316,6 +317,13 @@ final class GlobalHotkeysService: ObservableObject {
             queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.retryUnavailableRegistrationsAfterApplicationExit() }
+        }
+        applicationResignObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.suspendInputCaptureOnResignActive() }
         }
     }
 
@@ -792,6 +800,7 @@ final class GlobalHotkeysService: ObservableObject {
 
     private func installShortcutCaptureEventTap() -> Bool {
         guard shortcutCaptureEventTap == nil else { return true }
+        guard EventSynthesisPermission.canSynthesizeEvents else { return false }
         let eventMask = (CGEventMask(1) << CGEventType.flagsChanged.rawValue)
             | (CGEventMask(1) << CGEventType.keyDown.rawValue)
             | (CGEventMask(1) << CGEventType.keyUp.rawValue)
@@ -811,6 +820,19 @@ final class GlobalHotkeysService: ObservableObject {
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         CGEvent.tapEnable(tap: eventTap, enable: true)
         return true
+    }
+
+    private func suspendInputCaptureOnResignActive() {
+        if isCapturingShortcut {
+            completeShortcutCapture(with: nil)
+        }
+        if !keyboardIdentificationOwners.isEmpty {
+            keyboardIdentificationOwners.removeAll()
+            keyboardIdentificationHandler = nil
+            removeShortcutCaptureEventTap()
+            removeShortcutCaptureLocalMonitor()
+            applyConfiguration()
+        }
     }
 
     private func removeShortcutCaptureEventTap() {
@@ -878,14 +900,15 @@ final class GlobalHotkeysService: ObservableObject {
         keyCode: UInt32,
         keyLabel: String?
     ) -> Bool {
-        guard NSApp.isActive else { return false }
+        if eventType == .tapDisabledByTimeout || eventType == .tapDisabledByUserInput {
+            suspendInputCaptureOnResignActive()
+            return false
+        }
+        guard NSApp.isActive, EventSynthesisPermission.canSynthesizeEvents else {
+            suspendInputCaptureOnResignActive()
+            return false
+        }
         if let keyboardIdentificationHandler, !keyboardIdentificationOwners.isEmpty {
-            if eventType == .tapDisabledByTimeout || eventType == .tapDisabledByUserInput {
-                if let eventTap = shortcutCaptureEventTap {
-                    CGEvent.tapEnable(tap: eventTap, enable: true)
-                }
-                return false
-            }
             if eventType == .flagsChanged {
                 let capturedKeyCode = UInt16(keyCode)
                 let capturedFlags = flags
@@ -911,9 +934,7 @@ final class GlobalHotkeysService: ObservableObject {
     ) -> Bool {
         guard isCapturingShortcut else { return false }
         if eventType == .tapDisabledByTimeout || eventType == .tapDisabledByUserInput {
-            if let eventTap = shortcutCaptureEventTap {
-                CGEvent.tapEnable(tap: eventTap, enable: true)
-            }
+            completeShortcutCapture(with: nil)
             return false
         }
         let action = Self.shortcutCaptureAction(
@@ -982,8 +1003,10 @@ final class GlobalHotkeysService: ObservableObject {
                 onAltTabGesture?(action)
             }
             stopAltTabModifierPolling()
-            if let eventTap = windowsKeyEventTap {
+            if eventType == .tapDisabledByTimeout, let eventTap = windowsKeyEventTap {
                 CGEvent.tapEnable(tap: eventTap, enable: true)
+            } else if eventType == .tapDisabledByUserInput {
+                removeWindowsKeyEventTap()
             }
             return
         }

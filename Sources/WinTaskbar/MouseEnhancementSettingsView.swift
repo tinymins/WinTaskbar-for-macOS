@@ -21,9 +21,9 @@ struct MouseEnhancementSettingsView: View {
                         service.setPaused(!service.isPaused)
                     }
                     .disabled(!preferences.mouseEnhancement.enabled)
-                    Button("Refresh") { refresh() }
+                    Button("Refresh") { userRefresh() }
                 }
-                if !permissions.accessibilityTrusted {
+                if !permissions.accessibilityTrusted || !permissions.eventSynthesisGranted || service.needsAccessibilityPermission {
                     Button("Open Accessibility Settings") { permissions.openAccessibilitySettings() }
                 }
             }
@@ -102,6 +102,11 @@ struct MouseEnhancementSettingsView: View {
     private func refresh() {
         permissions.refresh()
         service.refresh()
+    }
+
+    private func userRefresh() {
+        permissions.refresh()
+        service.userRefresh()
     }
 
     private func addApplication() {

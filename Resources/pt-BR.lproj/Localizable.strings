@@ -272,6 +272,10 @@
 	<string>Bluetooth</string>
 	<key>Calendars</key>
 	<string>Calendários</string>
+	<key>Keyboard input could not be intercepted. Check Accessibility access for WinTaskbar, then try again.</key>
+	<string>Não foi possível interceptar a entrada do teclado. Verifique se o WinTaskbar tem permissão em Acessibilidade e tente novamente.</string>
+	<key>Input listening available</key>
+	<string>Monitoramento de entrada disponível</string>
 	<key>Access required</key>
 	<string>Acesso necessário</string>
 	<key>Restricted</key>

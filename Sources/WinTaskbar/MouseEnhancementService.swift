@@ -3,6 +3,104 @@ import ApplicationServices
 import Combine
 import Darwin
 
+enum EventTapRecoveryDecision: Equatable, Sendable {
+    case recreateTap
+    case tripCircuitBreaker
+}
+
+struct EventTapTimeoutGuard: Sendable {
+    static let windowSeconds: TimeInterval = 15
+    static let maxAutomaticRecoveries = 1
+
+    private(set) var tripped = false
+    private var timeoutTimestamps: [TimeInterval] = []
+
+    mutating func recordDisable(
+        type: CGEventType,
+        at now: TimeInterval,
+        hasPermission: Bool
+    ) -> EventTapRecoveryDecision {
+        guard hasPermission, type == .tapDisabledByTimeout else {
+            tripped = true
+            timeoutTimestamps.removeAll()
+            return .tripCircuitBreaker
+        }
+        timeoutTimestamps.removeAll { now - $0 >= Self.windowSeconds }
+        if timeoutTimestamps.count >= Self.maxAutomaticRecoveries {
+            tripped = true
+            timeoutTimestamps.append(now)
+            return .tripCircuitBreaker
+        }
+        timeoutTimestamps.append(now)
+        return .recreateTap
+    }
+
+    mutating func reset() {
+        tripped = false
+        timeoutTimestamps.removeAll()
+    }
+}
+
+struct MouseEnhancementTapPolicy: Sendable {
+    static func modifiesScrollWheel(
+        configuration: MouseEnhancementPreferences,
+        verticalReversalBlocked: Bool,
+        horizontalReversalBlocked: Bool
+    ) -> Bool {
+        configuration.smoothScrolling
+            || (configuration.reverseVertical && !verticalReversalBlocked)
+            || (configuration.reverseHorizontal && !horizontalReversalBlocked)
+    }
+
+    static func baseFilterMask(
+        configuration: MouseEnhancementPreferences,
+        verticalReversalBlocked: Bool,
+        horizontalReversalBlocked: Bool
+    ) -> CGEventMask {
+        guard configuration.enabled else { return 0 }
+        var mask: CGEventMask = 0
+        if modifiesScrollWheel(
+            configuration: configuration,
+            verticalReversalBlocked: verticalReversalBlocked,
+            horizontalReversalBlocked: horizontalReversalBlocked
+        ) {
+            mask |= (CGEventMask(1) << CGEventType.scrollWheel.rawValue)
+        }
+        if configuration.middleClickAutoScroll {
+            mask |= (CGEventMask(1) << CGEventType.otherMouseDown.rawValue)
+        }
+        return mask
+    }
+
+    static func transientFilterMask(
+        autoScrollActive: Bool,
+        swallowMiddleUp: Bool
+    ) -> CGEventMask {
+        var mask: CGEventMask = 0
+        if swallowMiddleUp {
+            mask |= (CGEventMask(1) << CGEventType.otherMouseUp.rawValue)
+        }
+        if autoScrollActive {
+            mask |= (CGEventMask(1) << CGEventType.keyDown.rawValue)
+        }
+        return mask
+    }
+
+    static func passiveListenMask(
+        baseFilterMask: CGEventMask,
+        autoScrollActive: Bool
+    ) -> CGEventMask {
+        guard baseFilterMask != 0 || autoScrollActive else { return 0 }
+        var mask = (CGEventMask(1) << CGEventType.leftMouseDown.rawValue)
+            | (CGEventMask(1) << CGEventType.rightMouseDown.rawValue)
+            | (CGEventMask(1) << CGEventType.otherMouseDown.rawValue)
+        if autoScrollActive {
+            mask |= (CGEventMask(1) << CGEventType.keyDown.rawValue)
+        }
+        return mask
+    }
+}
+
 private let mouseEnhancementCallback: CGEventTapCallBack = { _, type, event, context in
     guard let context else { return Unmanaged.passUnretained(event) }
     let service = Unmanaged<MouseEnhancementService>.fromOpaque(context).takeUnretainedValue()
@@ -13,6 +111,31 @@ private let mouseEnhancementCallback: CGEventTapCallBack = { _, type, event, con
     return consumed ? nil : Unmanaged.passUnretained(event)
 }
 
+private let mouseEnhancementTransientCallback: CGEventTapCallBack = { _, type, event, context in
+    guard let context else { return Unmanaged.passUnretained(event) }
+    let service = Unmanaged<MouseEnhancementService>.fromOpaque(context).takeUnretainedValue()
+    nonisolated(unsafe) let callbackEvent = event
+    let consumed = MainActor.assumeIsolated { service.handleTransient(type, event: callbackEvent) }
+    return consumed ? nil : Unmanaged.passUnretained(event)
+}
+
+private let mouseEnhancementListenCallback: CGEventTapCallBack = { _, type, event, context in
+    guard let context else { return Unmanaged.passUnretained(event) }
+    let service = Unmanaged<MouseEnhancementService>.fromOpaque(context).takeUnretainedValue()
+    let rawFlags = event.getIntegerValueField(.eventSourceUserData)
+    let buttonNumber = event.getIntegerValueField(.mouseEventButtonNumber)
+    let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
+    MainActor.assumeIsolated {
+        service.handlePassive(
+            type,
+            userData: rawFlags,
+            buttonNumber: buttonNumber,
+            keyCode: keyCode
+        )
+    }
+    return Unmanaged.passUnretained(event)
+}
+
 @MainActor
 final class MouseEnhancementService: ObservableObject {
     static let shared = MouseEnhancementService()
@@ -21,6 +144,7 @@ final class MouseEnhancementService: ObservableObject {
 
     @Published private(set) var statusKey = "Mouse enhancement is off."
     @Published private(set) var isPaused = false
+    @Published private(set) var needsAccessibilityPermission = false
     @Published private(set) var verticalReversalBlocked = false
     @Published private(set) var horizontalReversalBlocked = false
 
@@ -29,6 +153,14 @@ final class MouseEnhancementService: ObservableObject {
     private var observers: [NSObjectProtocol] = []
     private var tap: CFMachPort?
     private var tapSource: CFRunLoopSource?
+    private var installedFilterMask: CGEventMask = 0
+    private var transientTap: CFMachPort?
+    private var transientTapSource: CFRunLoopSource?
+    private var installedTransientMask: CGEventMask = 0
+    private var listenTap: CFMachPort?
+    private var listenTapSource: CFRunLoopSource?
+    private var installedListenMask: CGEventMask = 0
+    private var timeoutGuard = EventTapTimeoutGuard()
     private var autoScroll: MiddleClickAutoScroll?
     private var swallowMiddleUp = false
     private var sleeping = false
@@ -41,9 +173,10 @@ final class MouseEnhancementService: ObservableObject {
     func start(preferences: PreferencesStore) {
         guard subscription == nil else { return }
         subscription = preferences.$mouseEnhancement.removeDuplicates().sink { [weak self] value in
-            if self?.configuration.middleClickAutoScroll != value.middleClickAutoScroll { self?.removeTap() }
-            self?.configuration = value
-            self?.refresh()
+            guard let self else { return }
+            self.timeoutGuard.reset()
+            self.configuration = value
+            self.refresh()
         }
         let center = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
@@ -58,6 +191,7 @@ final class MouseEnhancementService: ObservableObject {
             observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
                     self?.sleeping = false
+                    self?.timeoutGuard.reset()
                     self?.refresh()
                 }
             })
@@ -73,11 +207,19 @@ final class MouseEnhancementService: ObservableObject {
         subscription = nil
         observers.forEach(NSWorkspace.shared.notificationCenter.removeObserver)
         observers.removeAll()
+        timeoutGuard.reset()
         removeTap()
     }
 
     func setPaused(_ paused: Bool) {
         isPaused = paused
+        if !paused { timeoutGuard.reset() }
+        refresh()
+    }
+
+    func userRefresh() {
+        timeoutGuard.reset()
+        removeTap()
         refresh()
     }
 
@@ -86,73 +228,209 @@ final class MouseEnhancementService: ObservableObject {
         cancelAnimation()
         readKarabinerReversals()
         guard configuration.enabled else {
+            needsAccessibilityPermission = false
             removeTap()
             statusKey = "Mouse enhancement is off."
             return
         }
         guard !isPaused, !sleeping else {
+            needsAccessibilityPermission = false
             removeTap()
             statusKey = "Mouse enhancement is paused. Original scrolling is preserved."
             return
         }
-        guard AXIsProcessTrusted() else {
+        guard EventSynthesisPermission.canSynthesizeEvents else {
+            needsAccessibilityPermission = true
             removeTap()
             statusKey = "Allow Accessibility access, then refresh to enable mouse enhancement."
             return
         }
-        guard tap == nil else {
+        if timeoutGuard.tripped {
+            removeTap()
+            statusKey = "Could not start mouse enhancement. Original scrolling is preserved."
+            return
+        }
+        needsAccessibilityPermission = false
+        let desiredFilterMask = MouseEnhancementTapPolicy.baseFilterMask(
+            configuration: configuration,
+            verticalReversalBlocked: verticalReversalBlocked,
+            horizontalReversalBlocked: horizontalReversalBlocked
+        )
+        guard desiredFilterMask != 0 else {
+            removeTap()
             statusKey = "Mouse enhancement is on."
             return
         }
-        var mask = (CGEventMask(1) << CGEventType.scrollWheel.rawValue)
-            | (CGEventMask(1) << CGEventType.leftMouseDown.rawValue)
-            | (CGEventMask(1) << CGEventType.rightMouseDown.rawValue)
-            | (CGEventMask(1) << CGEventType.otherMouseDown.rawValue)
-        if configuration.middleClickAutoScroll {
-            mask |= (CGEventMask(1) << CGEventType.otherMouseUp.rawValue)
-                | (CGEventMask(1) << CGEventType.keyDown.rawValue)
+        if tap != nil, installedFilterMask != desiredFilterMask {
+            removeTap()
         }
+        if tap == nil {
+            guard let (newTap, source) = makeTap(
+                location: .cgAnnotatedSessionEventTap,
+                options: .defaultTap,
+                mask: desiredFilterMask,
+                callback: mouseEnhancementCallback
+            ) else {
+                removeTap()
+                statusKey = "Could not start mouse enhancement. Original scrolling is preserved."
+                return
+            }
+            tap = newTap
+            tapSource = source
+            installedFilterMask = desiredFilterMask
+        }
+        syncPassiveListenTap(baseFilterMask: desiredFilterMask)
+        statusKey = "Mouse enhancement is on."
+    }
+
+    private func makeTap(
+        location: CGEventTapLocation,
+        options: CGEventTapOptions,
+        mask: CGEventMask,
+        callback: @escaping CGEventTapCallBack
+    ) -> (CFMachPort, CFRunLoopSource)? {
         guard let newTap = CGEvent.tapCreate(
-            // Target PID/window routing is available after session annotation.
-            tap: .cgAnnotatedSessionEventTap, place: .tailAppendEventTap, options: .defaultTap,
-            eventsOfInterest: mask, callback: mouseEnhancementCallback,
+            tap: location,
+            place: .tailAppendEventTap,
+            options: options,
+            eventsOfInterest: mask,
+            callback: callback,
             userInfo: Unmanaged.passUnretained(self).toOpaque()
         ) else {
-            statusKey = "Could not start mouse enhancement. Original scrolling is preserved."
-            return
+            return nil
         }
         guard let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, newTap, 0) else {
             CFMachPortInvalidate(newTap)
-            statusKey = "Could not start mouse enhancement. Original scrolling is preserved."
-            return
+            return nil
         }
-        tap = newTap
-        tapSource = source
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         CGEvent.tapEnable(tap: newTap, enable: true)
-        statusKey = "Mouse enhancement is on."
+        return (newTap, source)
+    }
+
+    private func syncPassiveListenTap(baseFilterMask: CGEventMask? = nil) {
+        let filterMask = baseFilterMask ?? installedFilterMask
+        let desiredMask = MouseEnhancementTapPolicy.passiveListenMask(
+            baseFilterMask: filterMask,
+            autoScrollActive: autoScroll != nil
+        )
+        guard desiredMask != 0 else {
+            removePassiveListenTap()
+            return
+        }
+        if listenTap != nil, installedListenMask == desiredMask { return }
+        removePassiveListenTap()
+        if let (newTap, source) = makeTap(
+            location: .cgSessionEventTap,
+            options: .listenOnly,
+            mask: desiredMask,
+            callback: mouseEnhancementListenCallback
+        ) {
+            listenTap = newTap
+            listenTapSource = source
+            installedListenMask = desiredMask
+        }
+    }
+
+    private func syncTransientTap() {
+        let desiredMask = MouseEnhancementTapPolicy.transientFilterMask(
+            autoScrollActive: autoScroll != nil,
+            swallowMiddleUp: swallowMiddleUp
+        )
+        guard desiredMask != 0,
+              configuration.enabled,
+              !isPaused,
+              !sleeping,
+              !timeoutGuard.tripped,
+              EventSynthesisPermission.canSynthesizeEvents else {
+            removeTransientTap()
+            syncPassiveListenTap()
+            return
+        }
+        if transientTap != nil, installedTransientMask == desiredMask {
+            syncPassiveListenTap()
+            return
+        }
+        removeTransientTap()
+        if let (newTap, source) = makeTap(
+            location: .cgAnnotatedSessionEventTap,
+            options: .defaultTap,
+            mask: desiredMask,
+            callback: mouseEnhancementTransientCallback
+        ) {
+            transientTap = newTap
+            transientTapSource = source
+            installedTransientMask = desiredMask
+        }
+        syncPassiveListenTap()
+    }
+
+    private func removeTransientTap() {
+        if let transientTapSource { CFRunLoopRemoveSource(CFRunLoopGetMain(), transientTapSource, .commonModes) }
+        if let transientTap { CFMachPortInvalidate(transientTap) }
+        transientTapSource = nil
+        transientTap = nil
+        installedTransientMask = 0
+    }
+
+    private func removePassiveListenTap() {
+        if let listenTapSource { CFRunLoopRemoveSource(CFRunLoopGetMain(), listenTapSource, .commonModes) }
+        if let listenTap { CFMachPortInvalidate(listenTap) }
+        listenTapSource = nil
+        listenTap = nil
+        installedListenMask = 0
     }
 
     private func removeTap() {
         stopAutoScroll()
         swallowMiddleUp = false
         renderer.shutDown()
+        removeTransientTap()
+        removePassiveListenTap()
         if let tapSource { CFRunLoopRemoveSource(CFRunLoopGetMain(), tapSource, .commonModes) }
         if let tap { CFMachPortInvalidate(tap) }
         tapSource = nil
         tap = nil
+        installedFilterMask = 0
     }
 
-    // Local mouse drivers also inject events. Resolve the source instead of
-    // treating every nonzero PID/private source as remote input.
-    fileprivate func handle(_ type: CGEventType, event: CGEvent) -> Bool {
-        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            stopAutoScroll()
-            swallowMiddleUp = false
-            cancelAnimation()
-            if let tap, configuration.enabled, !isPaused, !sleeping {
-                CGEvent.tapEnable(tap: tap, enable: true)
+    fileprivate func handlePassive(
+        _ type: CGEventType,
+        userData: Int64,
+        buttonNumber: Int64,
+        keyCode: Int64
+    ) {
+        if type == .tapDisabledByTimeout {
+            if let listenTap, configuration.enabled, !isPaused, !sleeping, !timeoutGuard.tripped {
+                CGEvent.tapEnable(tap: listenTap, enable: true)
             }
+            return
+        }
+        if type == .tapDisabledByUserInput {
+            removePassiveListenTap()
+            return
+        }
+        if userData == Self.eventMarker { return }
+        switch type {
+        case .leftMouseDown, .rightMouseDown:
+            stopAutoScroll()
+            cancelAnimation()
+        case .otherMouseDown where buttonNumber != 2:
+            stopAutoScroll()
+            cancelAnimation()
+        // The later, modifiable tap consumes Escape. This listener is its fallback.
+        case .keyDown where keyCode == 53 && transientTap == nil:
+            stopAutoScroll()
+        default:
+            break
+        }
+    }
+
+    fileprivate func handleTransient(_ type: CGEventType, event: CGEvent) -> Bool {
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            swallowMiddleUp = false
+            stopAutoScroll()
+            removeTransientTap()
             return false
         }
         if event.getIntegerValueField(.eventSourceUserData) == Self.eventMarker {
@@ -166,27 +444,60 @@ final class MouseEnhancementService: ObservableObject {
         if type == .otherMouseUp {
             guard event.getIntegerValueField(.mouseEventButtonNumber) == 2, swallowMiddleUp else { return false }
             swallowMiddleUp = false
+            syncTransientTap()
             return true
+        }
+        return false
+    }
+
+    // Local mouse drivers also inject events. Resolve the source instead of
+    // treating every nonzero PID/private source as remote input.
+    fileprivate func handle(_ type: CGEventType, event: CGEvent) -> Bool {
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            let hasPermission = EventSynthesisPermission.canSynthesizeEvents
+            let decision = timeoutGuard.recordDisable(
+                type: type,
+                at: ProcessInfo.processInfo.systemUptime,
+                hasPermission: hasPermission
+            )
+            removeTap()
+            switch decision {
+            case .recreateTap:
+                refresh()
+            case .tripCircuitBreaker:
+                needsAccessibilityPermission = !hasPermission
+                statusKey = hasPermission
+                    ? "Could not start mouse enhancement. Original scrolling is preserved."
+                    : "Allow Accessibility access, then refresh to enable mouse enhancement."
+            }
+            return false
+        }
+        if event.getIntegerValueField(.eventSourceUserData) == Self.eventMarker {
+            return false
         }
         if type == .otherMouseDown, event.getIntegerValueField(.mouseEventButtonNumber) == 2,
            configuration.middleClickAutoScroll, configuration.enabled, !isPaused, !sleeping,
+           EventSynthesisPermission.canSynthesizeEvents,
            scrollSource(event.getIntegerValueField(.eventSourceUnixProcessID)) != .passThrough {
             if autoScroll != nil {
                 stopAutoScroll()
                 swallowMiddleUp = true
+                syncTransientTap()
                 return true
             }
             if let target = targetApplication(for: event),
                let session = MiddleClickAutoScroll(event: event, target: target, marker: Self.eventMarker) {
                 cancelAnimation()
                 autoScroll = session
-                session.start { [weak self] in self?.stopAutoScroll() }
                 swallowMiddleUp = true
+                syncTransientTap()
+                session.start { [weak self] in self?.stopAutoScroll() }
                 return true
             }
         }
         stopAutoScroll()
         guard type == .scrollWheel, configuration.enabled, !isPaused, !sleeping,
+              EventSynthesisPermission.canSynthesizeEvents,
               event.getIntegerValueField(.scrollWheelEventScrollPhase) == 0,
               event.getIntegerValueField(.scrollWheelEventMomentumPhase) == 0 else {
             cancelAnimation()
@@ -237,8 +548,12 @@ final class MouseEnhancementService: ObservableObject {
     }
 
     private func stopAutoScroll() {
+        let hadAutoScroll = autoScroll != nil
         autoScroll?.stop()
         autoScroll = nil
+        if hadAutoScroll {
+            syncTransientTap()
+        }
     }
 
     private func targetApplication(for event: CGEvent) -> NSRunningApplication? {

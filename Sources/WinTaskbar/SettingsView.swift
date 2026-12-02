@@ -1347,6 +1347,9 @@ private struct KeyboardIdentificationView: View {
         .padding(22)
         .frame(width: 560, height: 430)
         .onAppear(perform: startMonitoring)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            startMonitoring()
+        }
         .onDisappear(perform: stopMonitoring)
     }
 
@@ -1388,13 +1391,16 @@ private struct KeyboardIdentificationView: View {
     }
 
     private func startMonitoring() {
+        guard NSApp.isActive else { return }
+        activeKeys.removeAll()
+        captureError = nil
         let installed = GlobalHotkeysService.shared.beginKeyboardIdentification(owner: captureOwner) { keyCode, flags in
             handle(keyCode: keyCode, flags: flags)
         }
         if !installed {
             captureError = NSLocalizedString(
-                "Keyboard input could not be intercepted. Allow Input Monitoring for WinTaskbar, then try again.",
-                comment: "Keyboard identification input monitoring error"
+                "Keyboard input could not be intercepted. Check Accessibility access for WinTaskbar, then try again.",
+                comment: "Keyboard identification capture error"
             )
         }
     }

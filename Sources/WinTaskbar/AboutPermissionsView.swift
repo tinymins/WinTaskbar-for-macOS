@@ -147,7 +147,9 @@ struct AboutPermissionsView: View {
                     }
                     Spacer()
                     if let status = access.statuses[permission] {
-                        Text(LocalizedStringKey(status.rawValue))
+                        let statusLabel = permission == .inputMonitoring && status == .granted
+                            ? "Input listening available" : status.rawValue
+                        Text(LocalizedStringKey(statusLabel))
                             .font(.callout)
                             .foregroundStyle(status == .granted ? Color.green : Color.secondary)
                         if status != .granted {

@@ -1068,6 +1068,10 @@
 	<string>Bluetooth</string>
 	<key>Calendars</key>
 	<string>Calendars</string>
+	<key>Keyboard input could not be intercepted. Check Accessibility access for WinTaskbar, then try again.</key>
+	<string>Keyboard input could not be intercepted. Check Accessibility access for WinTaskbar, then try again.</string>
+	<key>Input listening available</key>
+	<string>Input listening available</string>
 	<key>Access required</key>
 	<string>Access required</string>
 	<key>Restricted</key>

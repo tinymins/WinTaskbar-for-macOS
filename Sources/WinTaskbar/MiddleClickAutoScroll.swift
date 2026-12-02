@@ -45,7 +45,8 @@ final class MiddleClickAutoScroll {
     private var lastTick = ProcessInfo.processInfo.systemUptime
 
     init?(event: CGEvent, target: NSRunningApplication, marker: Int64) {
-        guard let source = CGEventSource(stateID: .privateState),
+        guard EventSynthesisPermission.canSynthesizeEvents,
+              let source = CGEventSource(stateID: .privateState),
               let setPoint = Self.setWindowPoint,
               let number = NSEvent(cgEvent: event)?.windowNumber, number > 0,
               event.getIntegerValueField(Self.destinationWindow) == Int64(number),
@@ -71,7 +72,11 @@ final class MiddleClickAutoScroll {
         let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                if self.target.isTerminated { onTargetExit() } else { self.tick() }
+                if self.target.isTerminated || !EventSynthesisPermission.canSynthesizeEvents {
+                    onTargetExit()
+                } else {
+                    self.tick()
+                }
             }
         }
         self.timer = timer

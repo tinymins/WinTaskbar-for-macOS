@@ -447,6 +447,7 @@ final class SystemShortcutService {
     }
 
     private func postKey(keyCode: CGKeyCode, flags: CGEventFlags) {
+        guard EventSynthesisPermission.canSynthesizeEvents else { return }
         let source = CGEventSource(stateID: .hidSystemState)
         let down = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: true)
         let up = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false)

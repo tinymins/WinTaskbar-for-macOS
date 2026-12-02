@@ -157,6 +157,7 @@ final class AppActions: ObservableObject {
             ? [.maskCommand, .maskShift]
             : [.maskCommand]
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(100)) {
+            guard EventSynthesisPermission.canSynthesizeEvents else { return }
             let source = CGEventSource(stateID: .hidSystemState)
             let down = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: true)
             let up = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false)
@@ -169,6 +170,7 @@ final class AppActions: ObservableObject {
 
     func showForceQuitApplications() {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+            guard EventSynthesisPermission.canSynthesizeEvents else { return }
             let source = CGEventSource(stateID: .hidSystemState)
             let down = CGEvent(keyboardEventSource: source, virtualKey: 53, keyDown: true)
             let up = CGEvent(keyboardEventSource: source, virtualKey: 53, keyDown: false)

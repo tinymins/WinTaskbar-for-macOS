@@ -497,12 +497,21 @@ func runSelfTest() async -> Int32 {
             + WindowsTrayTooltipMetrics.font.leading
     )
 
-    let suiteName = "WinTaskbar.SelfTest.\(UUID().uuidString)"
+    func cleanSelfTestDefaults(suiteName: String, defaults: UserDefaults) {
+        defaults.removePersistentDomain(forName: suiteName)
+        CFPreferencesAppSynchronize(suiteName as CFString)
+        let plistURL = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Preferences/\(suiteName).plist")
+        try? FileManager.default.removeItem(at: plistURL)
+    }
+
+    let suiteName = "io.github.tinymins.WinTaskbar.SelfTest"
     guard let defaults = UserDefaults(suiteName: suiteName) else {
         fputs("SELF-TEST FAILED: cannot create temporary defaults\n", stderr)
         return 1
     }
-    defer { defaults.removePersistentDomain(forName: suiteName) }
+    cleanSelfTestDefaults(suiteName: suiteName, defaults: defaults)
+    defer { cleanSelfTestDefaults(suiteName: suiteName, defaults: defaults) }
 
     let preferences = PreferencesStore(defaults: defaults)
     var trayLayout = ExternalStatusItemLayout(orderedIDs: ["one", "two"])
@@ -2790,6 +2799,123 @@ func runSelfTest() async -> Int32 {
         return 1
     }
 
+    let boundedCache = WindowThumbnailCache(maxEntries: 2)
+    let boundedFirst = NSImage(size: NSSize(width: 100, height: 100))
+    let boundedSecond = NSImage(size: NSSize(width: 120, height: 100))
+    let boundedThird = NSImage(size: NSSize(width: 140, height: 100))
+    boundedCache.store(boundedFirst, for: 1)
+    boundedCache.store(boundedSecond, for: 2)
+    _ = boundedCache.cachedImage(for: 1)
+    boundedCache.store(boundedThird, for: 3)
+    guard boundedCache.cachedImage(for: 2) == nil,
+          boundedCache.cachedImage(for: 1) === boundedFirst,
+          boundedCache.cachedImage(for: 3) === boundedThird else {
+        fputs("SELF-TEST FAILED: window thumbnail cache LRU eviction mismatch\n", stderr)
+        return 1
+    }
+
+    if let oversizedContext = CGContext(
+        data: nil,
+        width: 1920,
+        height: 1080,
+        bitsPerComponent: 8,
+        bytesPerRow: 1920 * 4,
+        space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    ), let oversizedImage = oversizedContext.makeImage() {
+        let downsampled = WindowThumbnailDownsampler.downsampleIfNeeded(
+            oversizedImage,
+            maxPixelDimension: 720
+        )
+        guard downsampled.width == 720,
+              downsampled.height == 405,
+              WindowThumbnailDownsampler.downsampleIfNeeded(downsampled, maxPixelDimension: 720) === downsampled else {
+            fputs("SELF-TEST FAILED: window thumbnail downsampling mismatch\n", stderr)
+            return 1
+        }
+    } else {
+        fputs("SELF-TEST FAILED: cannot allocate test CGImage for downsampler\n", stderr)
+        return 1
+    }
+
+    var captureBackoff = WindowCaptureFailureBackoff<CGWindowID>()
+    guard !captureBackoff.shouldSkip(101, now: 10) else {
+        fputs("SELF-TEST FAILED: unexpected initial capture backoff\n", stderr)
+        return 1
+    }
+    captureBackoff.recordFailure(101, now: 10)
+    guard captureBackoff.shouldSkip(101, now: 10.4),
+          !captureBackoff.shouldSkip(101, now: 10.6) else {
+        fputs("SELF-TEST FAILED: first capture failure backoff interval mismatch\n", stderr)
+        return 1
+    }
+    captureBackoff.recordFailure(101, now: 11)
+    guard captureBackoff.shouldSkip(101, now: 11.9),
+          !captureBackoff.shouldSkip(101, now: 12.1) else {
+        fputs("SELF-TEST FAILED: exponential capture failure backoff mismatch\n", stderr)
+        return 1
+    }
+    captureBackoff.recordSuccess(101)
+    guard !captureBackoff.shouldSkip(101, now: 11.1) else {
+        fputs("SELF-TEST FAILED: capture failure backoff did not clear on success\n", stderr)
+        return 1
+    }
+
+    var defaultMouseEnhancement = MouseEnhancementPreferences()
+    defaultMouseEnhancement.enabled = true
+    defaultMouseEnhancement.smoothScrolling = true
+    defaultMouseEnhancement.middleClickAutoScroll = true
+    let baseFilterMask = MouseEnhancementTapPolicy.baseFilterMask(
+        configuration: defaultMouseEnhancement,
+        verticalReversalBlocked: false,
+        horizontalReversalBlocked: false
+    )
+    let leftClickBit = CGEventMask(1) << CGEventType.leftMouseDown.rawValue
+    let rightClickBit = CGEventMask(1) << CGEventType.rightMouseDown.rawValue
+    let keyDownBit = CGEventMask(1) << CGEventType.keyDown.rawValue
+    let otherMouseUpBit = CGEventMask(1) << CGEventType.otherMouseUp.rawValue
+    let scrollWheelBit = CGEventMask(1) << CGEventType.scrollWheel.rawValue
+    let otherMouseDownBit = CGEventMask(1) << CGEventType.otherMouseDown.rawValue
+    guard (baseFilterMask & leftClickBit) == 0,
+          (baseFilterMask & rightClickBit) == 0,
+          (baseFilterMask & keyDownBit) == 0,
+          (baseFilterMask & otherMouseUpBit) == 0,
+          baseFilterMask == (scrollWheelBit | otherMouseDownBit),
+          MouseEnhancementTapPolicy.transientFilterMask(autoScrollActive: false, swallowMiddleUp: false) == 0,
+          MouseEnhancementTapPolicy.transientFilterMask(autoScrollActive: true, swallowMiddleUp: true)
+              == (keyDownBit | otherMouseUpBit),
+          (MouseEnhancementTapPolicy.passiveListenMask(baseFilterMask: baseFilterMask, autoScrollActive: false)
+              & (leftClickBit | rightClickBit)) == (leftClickBit | rightClickBit) else {
+        fputs("SELF-TEST FAILED: mouse enhancement tap mask isolation mismatch\n", stderr)
+        return 1
+    }
+
+    var timeoutGuard = EventTapTimeoutGuard()
+    guard !timeoutGuard.tripped,
+          timeoutGuard.recordDisable(type: .tapDisabledByTimeout, at: 100, hasPermission: true) == .recreateTap,
+          !timeoutGuard.tripped,
+          timeoutGuard.recordDisable(type: .tapDisabledByTimeout, at: 105, hasPermission: true) == .tripCircuitBreaker,
+          timeoutGuard.tripped else {
+        fputs("SELF-TEST FAILED: event tap timeout circuit breaker did not trip on repeated timeout\n", stderr)
+        return 1
+    }
+    timeoutGuard.reset()
+    guard !timeoutGuard.tripped,
+          timeoutGuard.recordDisable(type: .tapDisabledByTimeout, at: 100, hasPermission: true) == .recreateTap,
+          timeoutGuard.recordDisable(type: .tapDisabledByTimeout, at: 120, hasPermission: true) == .recreateTap,
+          !timeoutGuard.tripped,
+          timeoutGuard.recordDisable(type: .tapDisabledByUserInput, at: 121, hasPermission: true) == .tripCircuitBreaker,
+          timeoutGuard.tripped else {
+        fputs("SELF-TEST FAILED: event tap timeout window expiry or user-disable handling mismatch\n", stderr)
+        return 1
+    }
+    timeoutGuard.reset()
+    guard timeoutGuard.recordDisable(type: .tapDisabledByTimeout, at: 130, hasPermission: false) == .tripCircuitBreaker,
+          timeoutGuard.tripped else {
+        fputs("SELF-TEST FAILED: event tap timeout guard allowed recovery without permission\n", stderr)
+        return 1
+    }
+
     let thumbnailCache = WindowThumbnailCache()
     let capturedThumbnail = NSImage(size: NSSize(width: 320, height: 180))
     let refreshedThumbnail = NSImage(size: NSSize(width: 640, height: 360))
@@ -3343,12 +3469,13 @@ func runSelfTest() async -> Int32 {
         return 1
     }
 
-    let legacySuiteName = "WinTaskbar.SelfTest.LegacyGeometry.\(UUID().uuidString)"
+    let legacySuiteName = "io.github.tinymins.WinTaskbar.SelfTest.LegacyGeometry"
     guard let legacyDefaults = UserDefaults(suiteName: legacySuiteName) else {
         fputs("SELF-TEST FAILED: cannot create legacy geometry defaults\n", stderr)
         return 1
     }
-    defer { legacyDefaults.removePersistentDomain(forName: legacySuiteName) }
+    cleanSelfTestDefaults(suiteName: legacySuiteName, defaults: legacyDefaults)
+    defer { cleanSelfTestDefaults(suiteName: legacySuiteName, defaults: legacyDefaults) }
     legacyDefaults.set(52.0, forKey: "wintaskbar.barHeight")
     legacyDefaults.set(36.0, forKey: "wintaskbar.iconScale")
     legacyDefaults.set(5.0, forKey: "wintaskbar.iconPadding")
@@ -3362,12 +3489,13 @@ func runSelfTest() async -> Int32 {
         return 1
     }
 
-    let legacyHotkeySuiteName = "WinTaskbar.SelfTest.LegacyHotkeys.\(UUID().uuidString)"
+    let legacyHotkeySuiteName = "io.github.tinymins.WinTaskbar.SelfTest.LegacyHotkeys"
     guard let legacyHotkeyDefaults = UserDefaults(suiteName: legacyHotkeySuiteName) else {
         fputs("SELF-TEST FAILED: cannot create legacy hotkey defaults\n", stderr)
         return 1
     }
-    defer { legacyHotkeyDefaults.removePersistentDomain(forName: legacyHotkeySuiteName) }
+    cleanSelfTestDefaults(suiteName: legacyHotkeySuiteName, defaults: legacyHotkeyDefaults)
+    defer { cleanSelfTestDefaults(suiteName: legacyHotkeySuiteName, defaults: legacyHotkeyDefaults) }
     var legacyHotkeys = GlobalShortcutCatalog.defaultLegacyShortcuts
     legacyHotkeys[0] = HotkeyShortcut(keyCode: 0, modifiers: UInt32(cmdKey), keyLabel: "A")
     legacyHotkeyDefaults.set(try? JSONEncoder().encode(legacyHotkeys), forKey: "wintaskbar.hotkeyShortcuts")

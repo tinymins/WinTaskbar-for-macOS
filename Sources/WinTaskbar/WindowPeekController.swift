@@ -96,6 +96,11 @@ private final class WindowPeekContentView: NSView {
         needsDisplay = true
     }
 
+    func clearImages() {
+        desktopImage = nil
+        windowImage = nil
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         NSColor.black.setFill()
         NSBezierPath(rect: bounds).fill()
@@ -222,11 +227,26 @@ final class WindowPeekController {
         }
         liveRefreshTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
-                _ = await captureService.capture(for: window)
+                let snapshot = await captureService.capture(for: window, fullResolution: true)
                 guard let self,
                       !Task.isCancelled,
                       refreshSession.isCurrent(windowID: window.windowID, generation: generation) else { return }
-                if let update = captureService.cachedUpdate(for: window) {
+                if let snapshot {
+                    let image = NSImage(
+                        cgImage: snapshot.image,
+                        size: NSSize(width: snapshot.image.width, height: snapshot.image.height)
+                    )
+                    present(
+                        update: WindowCaptureUpdate(
+                            ownerPID: window.ownerPID,
+                            snapshot: snapshot,
+                            image: image,
+                            bestResolution: true
+                        ),
+                        window: window,
+                        generation: generation
+                    )
+                } else if let update = captureService.cachedUpdate(for: window) {
                     present(update: update, window: window, generation: generation)
                 } else if lastPresentedImage == nil {
                     hideImmediately()
@@ -309,10 +329,7 @@ final class WindowPeekController {
         orderOutTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 100_000_000)
             guard !Task.isCancelled, self?.currentWindowID == nil else { return }
-            self?.panels.values.forEach { panel in
-                panel.orderOut(nil)
-                panel.alphaValue = 1
-            }
+            self?.releasePresentedImages()
         }
     }
 
@@ -331,9 +348,15 @@ final class WindowPeekController {
         lastPresentedImage = nil
         refreshSession.end()
         currentWindowID = nil
+        releasePresentedImages()
+    }
+
+    private func releasePresentedImages() {
+        desktopImages.removeAll()
         panels.values.forEach { panel in
             panel.orderOut(nil)
             panel.alphaValue = 1
+            (panel.contentView as? WindowPeekContentView)?.clearImages()
         }
     }
 

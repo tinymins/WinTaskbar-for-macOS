@@ -1046,8 +1046,8 @@
 	<string>退出 WinTaskbar？</string>
 	<key>WinTaskbar will exit and restore the system Dock.</key>
 	<string>WinTaskbar 将退出并恢复系统程序坞。</string>
-	<key>Keyboard input could not be intercepted. Allow Input Monitoring for WinTaskbar, then try again.</key>
-	<string>无法拦截键盘输入，请授予 WinTaskbar“输入监控”权限后重试。</string>
+	<key>Keyboard input could not be intercepted. Check Accessibility access for WinTaskbar, then try again.</key>
+	<string>无法拦截键盘输入。请检查 WinTaskbar 的辅助功能权限，然后重试。</string>
 	<key>Custom binding</key>
 	<string>自定义快捷键</string>
 	<key>Delete custom binding</key>
@@ -1680,6 +1680,8 @@
 	<string>定位服务</string>
 	<key>Calendars</key>
 	<string>日历</string>
+	<key>Input listening available</key>
+	<string>输入监听可用</string>
 	<key>Access required</key>
 	<string>需要获取</string>
 	<key>Restricted</key>

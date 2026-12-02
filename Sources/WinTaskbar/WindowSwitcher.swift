@@ -1048,7 +1048,10 @@ final class WindowSwitcherPanelController {
                 for window in presentedWindows {
                     guard !Task.isCancelled else { break }
                     if refreshPlan.thumbnailWindowIDs.contains(window.windowID),
-                       await captureService.capture(for: window) != nil {
+                       await captureService.capture(
+                           for: window,
+                           imageOptions: [.boundsIgnoreFraming, .nominalResolution]
+                       ) != nil {
                         thumbnailCount += 1
                     }
                     guard !Task.isCancelled else { break }
@@ -1071,7 +1074,11 @@ final class WindowSwitcherPanelController {
                 self.refreshTask = nil
                 return
             }
+            let presentedWindowIDs = Set(presentedWindows.map(\.windowID))
             self.controlCapabilitiesCache.merge(result) { _, refreshed in refreshed }
+            self.controlCapabilitiesCache = self.controlCapabilitiesCache.filter {
+                presentedWindowIDs.contains($0.key)
+            }
             self.refreshTask = nil
             guard self.panel.isVisible,
                   self.presentationID == presentationID else { return }
