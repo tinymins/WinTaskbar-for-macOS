@@ -264,5 +264,35 @@
 	<string>Las vistas previas de ventanas requieren permiso de grabación de pantalla.</string>
 	<key>Windows</key>
 	<string>Windows</string>
+	<key>Input Monitoring</key>
+	<string>Monitorización de entrada</string>
+	<key>Location Services</key>
+	<string>Localización</string>
+	<key>Bluetooth</key>
+	<string>Bluetooth</string>
+	<key>Calendars</key>
+	<string>Calendarios</string>
+	<key>Access required</key>
+	<string>Acceso necesario</string>
+	<key>Restricted</key>
+	<string>Restringido</string>
+	<key>Unable to check</key>
+	<string>Estado desconocido</string>
+	<key>Get Access</key>
+	<string>Solicitar acceso</string>
+	<key>Switch and manage app windows.</key>
+	<string>Cambiar de ventana y gestionar las ventanas de las apps.</string>
+	<key>Show window previews in the taskbar and Alt+Tab.</key>
+	<string>Mostrar vistas previas en la barra de tareas y en Alt+Tab.</string>
+	<key>Detect keyboard shortcuts and identify modifier keys.</key>
+	<string>Detectar atajos de teclado y reconocer teclas modificadoras.</string>
+	<key>Send power and lock commands to System Events.</key>
+	<string>Enviar órdenes de energía y bloqueo a Eventos del Sistema.</string>
+	<key>Show the current and nearby Wi-Fi networks.</key>
+	<string>Mostrar la red Wi-Fi actual y las redes cercanas.</string>
+	<key>Show paired devices and manage connections.</key>
+	<string>Mostrar dispositivos enlazados y gestionar conexiones.</string>
+	<key>Read and edit events in the taskbar calendar.</key>
+	<string>Leer y editar eventos en el calendario de la barra de tareas.</string>
 </dict>
 </plist>

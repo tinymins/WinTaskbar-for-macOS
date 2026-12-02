@@ -264,5 +264,35 @@
 	<string>As pré-visualizações de janelas precisam de permissão de gravação de tela.</string>
 	<key>Windows</key>
 	<string>Windows</string>
+	<key>Input Monitoring</key>
+	<string>Monitoramento de Entrada</string>
+	<key>Location Services</key>
+	<string>Serviços de Localização</string>
+	<key>Bluetooth</key>
+	<string>Bluetooth</string>
+	<key>Calendars</key>
+	<string>Calendários</string>
+	<key>Access required</key>
+	<string>Acesso necessário</string>
+	<key>Restricted</key>
+	<string>Restrito</string>
+	<key>Unable to check</key>
+	<string>Não foi possível verificar</string>
+	<key>Get Access</key>
+	<string>Solicitar acesso</string>
+	<key>Switch and manage app windows.</key>
+	<string>Alterne entre as janelas dos apps e gerencie-as.</string>
+	<key>Show window previews in the taskbar and Alt+Tab.</key>
+	<string>Veja prévias das janelas na barra de tarefas e no Alt+Tab.</string>
+	<key>Detect keyboard shortcuts and identify modifier keys.</key>
+	<string>Detecte atalhos de teclado e identifique as teclas modificadoras.</string>
+	<key>Send power and lock commands to System Events.</key>
+	<string>Envie comandos de energia e bloqueio ao app Eventos do Sistema.</string>
+	<key>Show the current and nearby Wi-Fi networks.</key>
+	<string>Veja a rede Wi-Fi atual e as redes próximas.</string>
+	<key>Show paired devices and manage connections.</key>
+	<string>Veja os dispositivos emparelhados e gerencie as conexões.</string>
+	<key>Read and edit events in the taskbar calendar.</key>
+	<string>Leia e edite eventos no calendário da barra de tarefas.</string>
 </dict>
 </plist>

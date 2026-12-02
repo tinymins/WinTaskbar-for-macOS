@@ -411,12 +411,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func showSettings(_ sender: Any?) { settingsController?.show() }
 
     @objc private func showAbout(_ sender: Any?) {
-        NSApp.orderFrontStandardAboutPanel(options: [
-            .applicationName: "WinTaskbar",
-            .applicationVersion: AppMetadata.version,
-            .credits: NSAttributedString(string: NSLocalizedString("A Windows-style taskbar for macOS.", comment: ""))
-        ])
-        NSApp.activate(ignoringOtherApps: true)
+        settingsController?.show(page: .about)
     }
 
     private func confirmAndPerform(_ action: PowerAction) {

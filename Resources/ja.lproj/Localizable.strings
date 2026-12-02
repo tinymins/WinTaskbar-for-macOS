@@ -264,5 +264,35 @@
 	<string>ウインドウプレビューには画面収録の許可が必要です。</string>
 	<key>Windows</key>
 	<string>Windows</string>
+	<key>Input Monitoring</key>
+	<string>入力監視</string>
+	<key>Location Services</key>
+	<string>位置情報サービス</string>
+	<key>Bluetooth</key>
+	<string>Bluetooth</string>
+	<key>Calendars</key>
+	<string>カレンダー</string>
+	<key>Access required</key>
+	<string>許可が必要</string>
+	<key>Restricted</key>
+	<string>制限されています</string>
+	<key>Unable to check</key>
+	<string>確認できません</string>
+	<key>Get Access</key>
+	<string>アクセスを要求</string>
+	<key>Switch and manage app windows.</key>
+	<string>アプリのウインドウを切り替えたり管理したりします。</string>
+	<key>Show window previews in the taskbar and Alt+Tab.</key>
+	<string>タスクバーと Alt+Tab にウインドウのプレビューを表示します。</string>
+	<key>Detect keyboard shortcuts and identify modifier keys.</key>
+	<string>キーボードショートカットを検出し、修飾キーを識別します。</string>
+	<key>Send power and lock commands to System Events.</key>
+	<string>電源操作と画面ロックの指示を「System Events」に送ります。</string>
+	<key>Show the current and nearby Wi-Fi networks.</key>
+	<string>接続中の Wi-Fi ネットワークと周辺のネットワークを表示します。</string>
+	<key>Show paired devices and manage connections.</key>
+	<string>ペアリング済みのデバイスを表示し、接続を管理します。</string>
+	<key>Read and edit events in the taskbar calendar.</key>
+	<string>タスクバーのカレンダーで予定を読み取り、編集します。</string>
 </dict>
 </plist>

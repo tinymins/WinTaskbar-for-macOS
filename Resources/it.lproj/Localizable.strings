@@ -264,5 +264,35 @@
 	<string>Le anteprime delle finestre richiedono l’autorizzazione alla registrazione dello schermo.</string>
 	<key>Windows</key>
 	<string>Windows</string>
+	<key>Input Monitoring</key>
+	<string>Monitoraggio input</string>
+	<key>Location Services</key>
+	<string>Localizzazione</string>
+	<key>Bluetooth</key>
+	<string>Bluetooth</string>
+	<key>Calendars</key>
+	<string>Calendari</string>
+	<key>Access required</key>
+	<string>Accesso richiesto</string>
+	<key>Restricted</key>
+	<string>Con restrizioni</string>
+	<key>Unable to check</key>
+	<string>Stato sconosciuto</string>
+	<key>Get Access</key>
+	<string>Richiedi accesso</string>
+	<key>Switch and manage app windows.</key>
+	<string>Passa da una finestra all’altra e gestisci le finestre delle app.</string>
+	<key>Show window previews in the taskbar and Alt+Tab.</key>
+	<string>Mostra le anteprime delle finestre nella barra delle applicazioni e in Alt+Tab.</string>
+	<key>Detect keyboard shortcuts and identify modifier keys.</key>
+	<string>Rileva le abbreviazioni da tastiera e identifica i tasti modificatori.</string>
+	<key>Send power and lock commands to System Events.</key>
+	<string>Invia a Eventi di Sistema i comandi di alimentazione e blocco.</string>
+	<key>Show the current and nearby Wi-Fi networks.</key>
+	<string>Mostra la rete Wi-Fi attuale e quelle vicine.</string>
+	<key>Show paired devices and manage connections.</key>
+	<string>Mostra i dispositivi abbinati e gestisci le connessioni.</string>
+	<key>Read and edit events in the taskbar calendar.</key>
+	<string>Leggi e modifica gli eventi nel calendario della barra delle applicazioni.</string>
 </dict>
 </plist>

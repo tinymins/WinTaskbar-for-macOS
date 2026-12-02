@@ -757,10 +757,7 @@ struct ClockCalendarPanelView: View {
     }
 
     private func openCalendarPrivacySettings() {
-        guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars") else {
-            return
-        }
-        NSWorkspace.shared.open(url)
+        AppPermission.calendars.openSettings()
     }
 
     private var focusFooter: some View {

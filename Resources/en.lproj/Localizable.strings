@@ -1060,5 +1060,35 @@
 	<string>A larger response value gives a softer, longer transition. It is a response scale, not a duration in seconds.</string>
 	<key>Reset scroll tuning</key>
 	<string>Reset scroll tuning</string>
+	<key>Input Monitoring</key>
+	<string>Input Monitoring</string>
+	<key>Location Services</key>
+	<string>Location Services</string>
+	<key>Bluetooth</key>
+	<string>Bluetooth</string>
+	<key>Calendars</key>
+	<string>Calendars</string>
+	<key>Access required</key>
+	<string>Access required</string>
+	<key>Restricted</key>
+	<string>Restricted</string>
+	<key>Unable to check</key>
+	<string>Unable to check</string>
+	<key>Get Access</key>
+	<string>Get Access</string>
+	<key>Switch and manage app windows.</key>
+	<string>Switch and manage app windows.</string>
+	<key>Show window previews in the taskbar and Alt+Tab.</key>
+	<string>Show window previews in the taskbar and Alt+Tab.</string>
+	<key>Detect keyboard shortcuts and identify modifier keys.</key>
+	<string>Detect keyboard shortcuts and identify modifier keys.</string>
+	<key>Send power and lock commands to System Events.</key>
+	<string>Send power and lock commands to System Events.</string>
+	<key>Show the current and nearby Wi-Fi networks.</key>
+	<string>Show the current and nearby Wi-Fi networks.</string>
+	<key>Show paired devices and manage connections.</key>
+	<string>Show paired devices and manage connections.</string>
+	<key>Read and edit events in the taskbar calendar.</key>
+	<string>Read and edit events in the taskbar calendar.</string>
 </dict>
 </plist>

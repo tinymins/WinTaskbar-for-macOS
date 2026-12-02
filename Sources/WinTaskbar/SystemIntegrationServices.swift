@@ -289,14 +289,9 @@ final class PermissionsService: ObservableObject {
 
     func requestScreenRecording() { screenRecordingGranted = CGRequestScreenCaptureAccess() }
 
-    func openAccessibilitySettings() { openSettings(anchor: "Privacy_Accessibility") }
-    func openScreenRecordingSettings() { openSettings(anchor: "Privacy_ScreenCapture") }
-    func openAutomationSettings() { openSettings(anchor: "Privacy_Automation") }
-
-    private func openSettings(anchor: String) {
-        guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)") else { return }
-        NSWorkspace.shared.open(url)
-    }
+    func openAccessibilitySettings() { AppPermission.accessibility.openSettings() }
+    func openScreenRecordingSettings() { AppPermission.screenRecording.openSettings() }
+    func openAutomationSettings() { AppPermission.automation.openSettings() }
 }
 
 struct WindowFittingScreenBox: Equatable, Sendable {

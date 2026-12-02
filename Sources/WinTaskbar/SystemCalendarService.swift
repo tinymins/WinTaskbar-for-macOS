@@ -358,6 +358,13 @@ final class SystemCalendarService: ObservableObject {
         }
     }
 
+    static func requestCalendarAuthorization(using store: EKEventStore = EKEventStore()) async throws -> Bool {
+        if #available(macOS 14.0, *) {
+            return try await store.requestFullAccessToEvents()
+        }
+        return try await store.requestAccess(to: .event)
+    }
+
     @discardableResult
     func requestFullAccess() async -> Bool {
         guard !isRequestingAccess else { return false }
@@ -366,12 +373,7 @@ final class SystemCalendarService: ObservableObject {
         defer { isRequestingAccess = false }
 
         do {
-            let granted: Bool
-            if #available(macOS 14.0, *) {
-                granted = try await eventStore.requestFullAccessToEvents()
-            } else {
-                granted = try await eventStore.requestAccess(to: .event)
-            }
+            let granted = try await Self.requestCalendarAuthorization(using: eventStore)
             refreshAuthorizationState()
             if !granted, authorizationState == .notDetermined {
                 errorMessage = SystemCalendarServiceError.accessRequired.errorDescription

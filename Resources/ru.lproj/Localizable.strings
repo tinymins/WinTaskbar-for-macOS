@@ -264,5 +264,35 @@
 	<string>Для превью окон нужно разрешение на запись экрана.</string>
 	<key>Windows</key>
 	<string>Windows</string>
+	<key>Input Monitoring</key>
+	<string>Мониторинг ввода</string>
+	<key>Location Services</key>
+	<string>Службы геолокации</string>
+	<key>Bluetooth</key>
+	<string>Bluetooth</string>
+	<key>Calendars</key>
+	<string>Календари</string>
+	<key>Access required</key>
+	<string>Требуется доступ</string>
+	<key>Restricted</key>
+	<string>Доступ ограничен</string>
+	<key>Unable to check</key>
+	<string>Не удалось проверить</string>
+	<key>Get Access</key>
+	<string>Запросить доступ</string>
+	<key>Switch and manage app windows.</key>
+	<string>Переключение между окнами приложений и управление ими.</string>
+	<key>Show window previews in the taskbar and Alt+Tab.</key>
+	<string>Предпросмотр окон на панели задач и при нажатии Alt+Tab.</string>
+	<key>Detect keyboard shortcuts and identify modifier keys.</key>
+	<string>Определение сочетаний клавиш и клавиш-модификаторов.</string>
+	<key>Send power and lock commands to System Events.</key>
+	<string>Отправка команд питания и блокировки приложению «Системные события».</string>
+	<key>Show the current and nearby Wi-Fi networks.</key>
+	<string>Просмотр текущей сети Wi-Fi и доступных сетей поблизости.</string>
+	<key>Show paired devices and manage connections.</key>
+	<string>Просмотр сопряжённых устройств и управление подключениями.</string>
+	<key>Read and edit events in the taskbar calendar.</key>
+	<string>Просмотр и изменение событий в календаре на панели задач.</string>
 </dict>
 </plist>

@@ -614,7 +614,7 @@ private struct QuickSettingsPanelView: View {
                 detail: "macOS requires location access to list nearby Wi-Fi networks.",
                 actionTitle: "Open Location Settings",
                 action: {
-                    QuickSettingsDestination.open("com.apple.preference.security?Privacy_LocationServices")
+                    AppPermission.location.openSettings()
                 }
             )
         case .scanFailed:
@@ -714,7 +714,7 @@ private struct QuickSettingsPanelView: View {
                     title: "Bluetooth access is off",
                     detail: "Allow WinTaskbar in Privacy & Security > Bluetooth.",
                     actionTitle: "Open Bluetooth Privacy Settings",
-                    action: { QuickSettingsDestination.open("com.apple.preference.security?Privacy_Bluetooth") }
+                    action: { AppPermission.bluetooth.openSettings() }
                 )
             case .checking:
                 ProgressView("Checking Bluetooth…")

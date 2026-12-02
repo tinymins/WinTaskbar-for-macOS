@@ -1136,27 +1136,31 @@ struct SettingsView: View {
     }
 
     private var about: some View {
-        SettingsSection("Application") {
-            LabeledContent("Version", value: AppMetadata.version)
-            Button("Check for Updates") {
-                if let url = URL(string: "https://github.com/tinymins/WinTaskbar-for-macOS/releases") {
-                    NSWorkspace.shared.open(url)
+        VStack(alignment: .leading, spacing: 18) {
+            SettingsSection("Application") {
+                Text("A Windows-style taskbar for macOS.")
+                LabeledContent("Version", value: AppMetadata.version)
+                Button("Check for Updates") {
+                    if let url = URL(string: "https://github.com/tinymins/WinTaskbar-for-macOS/releases") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+                HStack {
+                    Button(LocalizedStringKey(dockToggle.isDockHidden ? "Restore system Dock" : "Hide system Dock")) {
+                        dockToggle.isDockHidden ? dockToggle.restoreDock() : dockToggle.hideDock()
+                    }
+                    .disabled(!preferences.taskbarEnabled)
+                    Button("Exit", role: .destructive) {
+                        confirmExit()
+                    }
+                }
+                if !preferences.taskbarEnabled {
+                    Text("Turn on Taskbar in General to change the system Dock.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
-            HStack {
-                Button(LocalizedStringKey(dockToggle.isDockHidden ? "Restore system Dock" : "Hide system Dock")) {
-                    dockToggle.isDockHidden ? dockToggle.restoreDock() : dockToggle.hideDock()
-                }
-                .disabled(!preferences.taskbarEnabled)
-                Button("Exit", role: .destructive) {
-                    confirmExit()
-                }
-            }
-            if !preferences.taskbarEnabled {
-                Text("Turn on Taskbar in General to change the system Dock.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
+            AboutPermissionsView(isWindowVisible: navigation.isWindowVisible)
         }
     }
 

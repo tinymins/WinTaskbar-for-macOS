@@ -1674,5 +1674,33 @@
 	<string>响应值越大，过渡越柔和、延续越长。这是响应系数，不是以秒计的时长。</string>
 	<key>Reset scroll tuning</key>
 	<string>重置滚动参数</string>
+	<key>Input Monitoring</key>
+	<string>输入监控</string>
+	<key>Location Services</key>
+	<string>定位服务</string>
+	<key>Calendars</key>
+	<string>日历</string>
+	<key>Access required</key>
+	<string>需要获取</string>
+	<key>Restricted</key>
+	<string>受系统限制</string>
+	<key>Unable to check</key>
+	<string>暂时无法判断</string>
+	<key>Get Access</key>
+	<string>获取权限</string>
+	<key>Switch and manage app windows.</key>
+	<string>切换和管理应用窗口。</string>
+	<key>Show window previews in the taskbar and Alt+Tab.</key>
+	<string>在任务栏和 Alt+Tab 中显示窗口预览。</string>
+	<key>Detect keyboard shortcuts and identify modifier keys.</key>
+	<string>检测键盘快捷键并识别修饰键。</string>
+	<key>Send power and lock commands to System Events.</key>
+	<string>通过“系统事件”执行电源和锁屏操作。</string>
+	<key>Show the current and nearby Wi-Fi networks.</key>
+	<string>显示当前连接和附近的 Wi-Fi 网络。</string>
+	<key>Show paired devices and manage connections.</key>
+	<string>显示已配对的设备并管理蓝牙连接。</string>
+	<key>Read and edit events in the taskbar calendar.</key>
+	<string>在任务栏日历中读取和编辑日程。</string>
 </dict>
 </plist>

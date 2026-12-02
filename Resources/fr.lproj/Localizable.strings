@@ -264,5 +264,35 @@
 	<string>Les aperçus de fenêtres nécessitent l’autorisation d’enregistrement de l’écran.</string>
 	<key>Windows</key>
 	<string>Windows</string>
+	<key>Input Monitoring</key>
+	<string>Surveillance de l’entrée</string>
+	<key>Location Services</key>
+	<string>Service de localisation</string>
+	<key>Bluetooth</key>
+	<string>Bluetooth</string>
+	<key>Calendars</key>
+	<string>Calendriers</string>
+	<key>Access required</key>
+	<string>Accès requis</string>
+	<key>Restricted</key>
+	<string>Accès restreint</string>
+	<key>Unable to check</key>
+	<string>État inconnu</string>
+	<key>Get Access</key>
+	<string>Demander l’accès</string>
+	<key>Switch and manage app windows.</key>
+	<string>Basculer entre les fenêtres des apps et les gérer.</string>
+	<key>Show window previews in the taskbar and Alt+Tab.</key>
+	<string>Afficher un aperçu des fenêtres dans la barre des tâches et avec Alt+Tab.</string>
+	<key>Detect keyboard shortcuts and identify modifier keys.</key>
+	<string>Détecter les raccourcis clavier et identifier les touches de modification.</string>
+	<key>Send power and lock commands to System Events.</key>
+	<string>Transmettre les commandes d’alimentation et de verrouillage à Événements système.</string>
+	<key>Show the current and nearby Wi-Fi networks.</key>
+	<string>Afficher le réseau Wi-Fi actuel et les réseaux à proximité.</string>
+	<key>Show paired devices and manage connections.</key>
+	<string>Afficher les appareils jumelés et gérer les connexions.</string>
+	<key>Read and edit events in the taskbar calendar.</key>
+	<string>Lire et modifier les événements du calendrier de la barre des tâches.</string>
 </dict>
 </plist>
