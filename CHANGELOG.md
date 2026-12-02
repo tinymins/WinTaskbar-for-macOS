@@ -2,6 +2,22 @@
 
 All notable changes to WinTaskbar for macOS are documented here.
 
+## [0.0.45] - 2026-12-02
+
+### Added
+
+- Open About WinTaskbar from the app menu or Settings to check seven permissions and open their System Settings pages. Input Monitoring shows “Input listening available” when WinTaskbar can listen for shortcuts, including through Accessibility.
+
+### Changed
+
+- The Important messages panel shows the message count, loads rows as you scroll, and remembers which display you drag it to.
+- Taskbar and Alt+Tab previews use smaller cached thumbnails. Full-size previews still request the original resolution, and failed captures are retried less often.
+
+### Fixed
+
+- Shortcut recording and keyboard identification stop capturing keys when you switch to another app.
+- Mouse Enhancement only intercepts events needed by the enabled features. If macOS repeatedly times out the event handler, WinTaskbar restores normal scrolling. Use Refresh in Mouse Enhancement settings to try again.
+
 ## [0.0.44] - 2026-11-24
 
 ### Fixed
