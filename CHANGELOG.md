@@ -2,6 +2,13 @@
 
 All notable changes to WinTaskbar for macOS are documented here.
 
+## [0.0.48] - 2026-12-03
+
+### Fixed
+
+- Clicking a notification card or an important message now opens the original message when macOS provides the open action on the banner surrounding the message.
+- If the original notification has expired and multiple copies of the same app are installed, WinTaskbar switches to the only running copy. This also works when a notification uses an alternate app name, such as Codex for ChatGPT.
+
 ## [0.0.47] - 2026-12-03
 
 ### Fixed
@@ -478,6 +485,7 @@ All notable changes to WinTaskbar for macOS are documented here.
 - Show window previews immediately when hovering over a taskbar app while retaining a short dismissal delay.
 - Match Windows preview thumbnail proportions and refine preview panel styling.
 
+[0.0.48]: https://github.com/tinymins/WinTaskbar-for-macOS/compare/v0.0.47...v0.0.48
 [0.0.47]: https://github.com/tinymins/WinTaskbar-for-macOS/compare/v0.0.46...v0.0.47
 [0.0.44]: https://github.com/tinymins/WinTaskbar-for-macOS/compare/v0.0.43...v0.0.44
 [0.0.20]: https://github.com/tinymins/WinTaskbar-for-macOS/compare/v0.0.19...v0.0.20
