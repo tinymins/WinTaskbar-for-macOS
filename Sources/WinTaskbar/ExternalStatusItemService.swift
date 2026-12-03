@@ -391,7 +391,7 @@ private struct ExternalStatusCapturedImage: @unchecked Sendable {
 }
 
 private struct ExternalStatusItemSnapshot: Sendable {
-    let id: String
+    var id: String
     let processIdentifier: pid_t
     let accessibilityLabel: String
     let sourceFrame: CGRect
@@ -455,8 +455,6 @@ private enum ExternalStatusItemDiscovery {
             let ownerIdentifier = application.bundleIdentifier
                 ?? application.bundleURL?.path
                 ?? ownerName
-            var identifierOccurrences: [String: Int] = [:]
-
             for (childIndex, child) in children.enumerated() {
                 AXUIElementSetMessagingTimeout(child, 0.1)
                 var rawValues: CFArray?
@@ -479,11 +477,8 @@ private enum ExternalStatusItemDiscovery {
                     accessibilityIdentifier: attributes.identifier,
                     childIndex: childIndex
                 )
-                let occurrence = identifierOccurrences[baseItemID, default: 0]
-                identifierOccurrences[baseItemID] = occurrence + 1
-                let itemID = occurrence == 0 ? baseItemID : "\(baseItemID)#\(occurrence)"
                 items.append(ExternalStatusItemSnapshot(
-                    id: itemID,
+                    id: baseItemID,
                     processIdentifier: application.processIdentifier,
                     accessibilityLabel: attributes.label ?? ownerName,
                     sourceFrame: frame,
@@ -493,6 +488,24 @@ private enum ExternalStatusItemDiscovery {
                     fallbackURL: application.bundleURL,
                     element: child
                 ))
+            }
+        }
+
+        // Reserve real identifiers first: an AX identifier can itself end in "#1".
+        var reservedIDs = Set(items.map(\.id))
+        var nextSuffixByID: [String: Int] = [:]
+        for index in items.indices {
+            let baseID = items[index].id
+            if var suffix = nextSuffixByID[baseID] {
+                var candidate: String
+                repeat {
+                    candidate = "\(baseID)#\(suffix)"
+                    suffix += 1
+                } while !reservedIDs.insert(candidate).inserted
+                items[index].id = candidate
+                nextSuffixByID[baseID] = suffix
+            } else {
+                nextSuffixByID[baseID] = 1
             }
         }
 
@@ -1483,7 +1496,7 @@ final class ExternalStatusItemService: NSObject, ObservableObject {
         if let cachedApplications { return cachedApplications }
         let runningApplications = NSWorkspace.shared.runningApplications
         let ownProcessIdentifier = ProcessInfo.processInfo.processIdentifier
-        let applications: [ExternalStatusApplicationSnapshot] = runningApplications.compactMap { application in
+        var applications: [ExternalStatusApplicationSnapshot] = runningApplications.compactMap { application in
             guard ExternalStatusItemPolicy.shouldInspectApplication(
                 processIdentifier: application.processIdentifier,
                 bundleIdentifier: application.bundleIdentifier,
@@ -1495,6 +1508,10 @@ final class ExternalStatusItemService: NSObject, ObservableObject {
                 bundleURL: application.bundleURL,
                 localizedName: application.localizedName
             )
+        }
+        // Assign colliding item IDs consistently across refreshes and icon rearrangements.
+        applications.sort {
+            ($0.bundleURL?.path ?? "", $0.processIdentifier) < ($1.bundleURL?.path ?? "", $1.processIdentifier)
         }
         controlCenterProcessIdentifier = runningApplications.first(where: {
             $0.bundleIdentifier == "com.apple.controlcenter"
