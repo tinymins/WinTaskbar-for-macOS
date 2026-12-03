@@ -126,15 +126,20 @@ actor SystemNotificationCapture {
     // References are held only for currently displayed important messages / pending countdowns.
     // A fresh AX tree is always checked before invoking an original notification action.
     func open(_ expected: SystemNotificationContent) -> SystemNotificationOpenResult {
-        guard !Task.isCancelled, AXIsProcessTrusted(),
-              let original = openTargets[expected.sourceID], original.content == expected else { return .unavailable }
+        guard !Task.isCancelled else { return .unavailable(.cancelled) }
+        guard AXIsProcessTrusted() else { return .unavailable(.accessibilityDenied) }
+        guard let original = openTargets[expected.sourceID] else { return .unavailable(.missingTarget) }
+        guard original.content == expected else { return .unavailable(.identityChanged) }
         let deadline = ProcessInfo.processInfo.systemUptime + 1.5
-        if case .handedOff = original.press() { return .handedOff }
+        let result = original.press()
+        guard case .unavailable(let failure, _) = result, failure != .pressRejected, failure != .cancelled else {
+            return result
+        }
 
         // Generic identifiers and matching text are not durable identities: repeated messages
         // can have identical contents. Only an identifier containing a UUID permits re-finding.
         guard original.identifier.range(of: #"(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"#,
-                                        options: .regularExpression) != nil else { return .unavailable }
+                                        options: .regularExpression) != nil else { return result }
         var matches: [NotificationOriginalAction] = []
         for bundleID in ["com.apple.UserNotificationCenter", "com.apple.notificationcenterui"] {
             guard let process = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first,
@@ -142,20 +147,23 @@ actor SystemNotificationCapture {
             let root = AXUIElementCreateApplication(process.processIdentifier)
             AXUIElementSetMessagingTimeout(root, 0.15)
             var raw: CFTypeRef?
-            guard AXUIElementCopyAttributeValue(root, kAXWindowsAttribute as CFString, &raw) == .success,
-                  let windows = raw as? [AXUIElement] else { return .unavailable }
+            let status = AXUIElementCopyAttributeValue(root, kAXWindowsAttribute as CFString, &raw)
+            guard status == .success else { return .unavailable(.windowsUnreadable, axError: status.rawValue) }
+            guard let windows = raw as? [AXUIElement] else { return .unavailable(.windowsUnreadable) }
             for window in windows {
                 let current = NotificationAXSnapshot.read(window, deadline: deadline)
-                guard !current.incomplete, let tree = current.tree else { return .unavailable }
+                guard !current.incomplete, let tree = current.tree else {
+                    return .unavailable(.incompleteSnapshot, axError: current.firstAXError)
+                }
                 for content in tree.notifications(processID: process.processIdentifier) {
                     if let target = NotificationOriginalAction.find(in: current, content: content, processID: process.processIdentifier),
                        target.identifier == original.identifier { matches.append(target) }
                 }
             }
         }
-        guard matches.count == 1, let target = matches.first,
-              target.content.appName == expected.appName, target.content.title == expected.title,
-              target.content.body == expected.body else { return .unavailable }
+        guard matches.count == 1, let target = matches.first else { return .unavailable(.identifierNotUnique) }
+        guard target.content.appName == expected.appName, target.content.title == expected.title,
+              target.content.body == expected.body else { return .unavailable(.identityChanged) }
         return target.press()
     }
 

@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import Combine
+import OSLog
 import QuartzCore
 import SwiftUI
 
@@ -35,6 +36,7 @@ final class SystemNotificationService: ObservableObject {
     private var captureTimer: Timer?
     private var expiryTimer: Timer?
     private let captureWorker = SystemNotificationCapture()
+    private let openLogger = Logger(subsystem: "io.github.tinymins.WinTaskbar", category: "NotificationOpen")
     private var scanTask: Task<Void, Never>?
     private var sourceOpenTasks: [UUID: (content: SystemNotificationContent, task: Task<Void, Never>)] = [:]
     private var capturePending = false
@@ -356,7 +358,14 @@ final class SystemNotificationService: ObservableObject {
             guard let self else { return }
             defer { self.sourceOpenTasks.removeValue(forKey: requestID) }
             guard !Task.isCancelled, self.configuration.enabled, !self.suspended else { return }
-            if case .unavailable = result { self.presenter.openSourceApplication(content.appName) }
+            switch result {
+            case .handedOff:
+                self.openLogger.info("Original notification action handed off")
+            case let .unavailable(reason, axError):
+                let code = axError.map(String.init) ?? "none"
+                self.openLogger.notice("Opening source app: original action unavailable reason=\(reason.rawValue, privacy: .public) AXError=\(code, privacy: .public)")
+                self.presenter.openSourceApplication(content.appName)
+            }
         }
         // Keep the original target alive after its presentation has been consumed.
         sourceOpenTasks[requestID] = (content, task)

@@ -499,16 +499,32 @@ final class NotificationAlertPresenter {
     }
 
     func openSourceApplication(_ name: String) {
+        sourceApps.reloadRunningApps()
         let candidates = (sourceApps.runningApps + sourceApps.installedApps).map { app in
             let bundle = Bundle(url: app.url)
+            let alternateNamesKey = "CFBundleAlternateNames"
+            let alternateNames = (bundle?.object(forInfoDictionaryKey: alternateNamesKey) as? [String] ?? [])
+                + (bundle?.infoDictionary?[alternateNamesKey] as? [String] ?? [])
             let aliases = [app.name, app.url.deletingPathExtension().lastPathComponent]
                 + ["CFBundleDisplayName", "CFBundleName"].flatMap { key in
                     [bundle?.object(forInfoDictionaryKey: key) as? String, bundle?.infoDictionary?[key] as? String].compactMap { $0 }
                 }
-            return NotificationSourceApplicationPolicy.Candidate(url: app.url, names: aliases)
+            return NotificationSourceApplicationPolicy.Candidate(url: app.url, names: aliases + alternateNames,
+                bundleIdentifier: app.bundleIdentifier, processIdentifier: app.processIdentifier)
         }
         guard let url = NotificationSourceApplicationPolicy.applicationURL(named: name, candidates: candidates) else {
             showSourceOpenError()
+            return
+        }
+        let running = sourceApps.runningApps.filter { $0.url.standardizedFileURL == url }
+        if !running.isEmpty {
+            guard running.count == 1, let pid = running[0].processIdentifier,
+                  let application = NSRunningApplication(processIdentifier: pid),
+                  application.bundleURL?.standardizedFileURL == url, !application.isTerminated,
+                  application.activate(options: [.activateIgnoringOtherApps]) else {
+                showSourceOpenError()
+                return
+            }
             return
         }
         let configuration = NSWorkspace.OpenConfiguration()
