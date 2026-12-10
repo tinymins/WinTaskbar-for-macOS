@@ -102,7 +102,11 @@ final class WindowCaptureService {
         }
         let bestResolution = imageOptions.contains(.bestResolution)
         // A frame just obtained by another preview can satisfy this request without another capture.
-        let recentFrameLifetime = Double(WindowPeekRefreshSession.intervalNanoseconds) / 1_000_000_000
+        let recentFrameLifetime = Double(
+            bestResolution
+                ? WindowPeekRefreshSession.intervalNanoseconds
+                : WindowLiveCaptureCadence.thumbnailIntervalNanoseconds
+        ) / 1_000_000_000
         if !fullResolution,
            let cached = captures[key],
            (!bestResolution || cached.bestResolution),
@@ -121,6 +125,9 @@ final class WindowCaptureService {
                     imageOptions: imageOptions,
                     fullResolution: fullResolution
                 )
+            }
+            if !fullResolution, existing.fullResolution {
+                return captures[key]?.snapshot ?? snapshot
             }
             return snapshot
         }

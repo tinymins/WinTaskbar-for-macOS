@@ -110,40 +110,44 @@ struct WindowPreviewPanelGeometry {
         position: TaskbarPosition,
         screenFrame: CGRect
     ) -> CGRect {
+        let size = CGSize(
+            width: contentSize.width.rounded(),
+            height: contentSize.height.rounded()
+        )
         let origin: CGPoint
         switch position {
         case .bottom:
             origin = CGPoint(
-                x: anchorFrame.midX - contentSize.width / 2,
+                x: anchorFrame.midX - size.width / 2,
                 y: anchorFrame.maxY + gap
             )
         case .top:
             origin = CGPoint(
-                x: anchorFrame.midX - contentSize.width / 2,
-                y: anchorFrame.minY - contentSize.height - gap
+                x: anchorFrame.midX - size.width / 2,
+                y: anchorFrame.minY - size.height - gap
             )
         case .left:
             origin = CGPoint(
                 x: anchorFrame.maxX + gap,
-                y: anchorFrame.midY - contentSize.height / 2
+                y: anchorFrame.midY - size.height / 2
             )
         case .right:
             origin = CGPoint(
-                x: anchorFrame.minX - contentSize.width - gap,
-                y: anchorFrame.midY - contentSize.height / 2
+                x: anchorFrame.minX - size.width - gap,
+                y: anchorFrame.midY - size.height / 2
             )
         }
 
         let minX = screenFrame.minX + screenInset
-        let maxX = max(minX, screenFrame.maxX - screenInset - contentSize.width)
+        let maxX = max(minX, screenFrame.maxX - screenInset - size.width)
         let minY = screenFrame.minY + screenInset
-        let maxY = max(minY, screenFrame.maxY - screenInset - contentSize.height)
+        let maxY = max(minY, screenFrame.maxY - screenInset - size.height)
         return CGRect(
             origin: CGPoint(
-                x: min(max(origin.x, minX), maxX),
-                y: min(max(origin.y, minY), maxY)
+                x: min(max(origin.x, minX), maxX).rounded(),
+                y: min(max(origin.y, minY), maxY).rounded()
             ),
-            size: contentSize
+            size: size
         )
     }
 }
@@ -268,6 +272,7 @@ final class WindowPreviewPanelController: ObservableObject {
     @Published private var selection = WindowPreviewSelection()
     private var hoverIntent = WindowPreviewHoverIntent()
     private var displayedOwnerID: WindowPreviewOwnerID?
+    private var displayedTargetFrame: CGRect?
     private var activationTask: Task<Void, Never>?
     private var dismissalTask: Task<Void, Never>?
     private var pinnedOwnerID: WindowPreviewOwnerID?
@@ -446,16 +451,20 @@ final class WindowPreviewPanelController: ObservableObject {
             position: position,
             screenFrame: screenFrame
         )
+        let isVisible = panel.isVisible
+        let currentTargetFrame = isVisible ? (displayedTargetFrame ?? panel.frame) : panel.frame
         let shouldAnimate = animatesTransition && WindowPreviewPanelTransitionPolicy.shouldAnimate(
-            isVisible: panel.isVisible,
+            isVisible: isVisible,
             displayedOwnerID: displayedOwnerID,
             targetOwnerID: ownerID,
-            currentFrame: panel.frame,
+            currentFrame: currentTargetFrame,
             targetFrame: targetFrame
         )
+        let needsFrameUpdate = !isVisible || displayedOwnerID != ownerID || currentTargetFrame != targetFrame
 
         panel.appearance = anchorWindow.appearance
         displayedOwnerID = ownerID
+        displayedTargetFrame = targetFrame
         if shouldAnimate {
             hostingView.alphaValue = 0.72
             NSAnimationContext.runAnimationGroup { context in
@@ -464,11 +473,13 @@ final class WindowPreviewPanelController: ObservableObject {
                 panel.animator().setFrame(targetFrame, display: true)
                 hostingView.animator().alphaValue = 1
             }
-        } else {
+        } else if needsFrameUpdate {
             hostingView.alphaValue = 1
             panel.setFrame(targetFrame, display: true)
         }
-        panel.orderFrontRegardless()
+        if needsFrameUpdate {
+            panel.orderFrontRegardless()
+        }
     }
 
     private func cancelDismissal() {
@@ -515,6 +526,7 @@ final class WindowPreviewPanelController: ObservableObject {
 
     private func hidePanel() {
         displayedOwnerID = nil
+        displayedTargetFrame = nil
         panel?.orderOut(nil)
         hostingView.alphaValue = 1
         hostingView.rootView = AnyView(EmptyView())

@@ -381,20 +381,46 @@ enum WindowThumbnailDownsampler {
         let scale = Double(maxPixelDimension) / Double(longestEdge)
         let targetWidth = max(1, Int((Double(width) * scale).rounded()))
         let targetHeight = max(1, Int((Double(height) * scale).rounded()))
-        guard let context = CGContext(
-            data: nil,
+        guard let context = makeBitmapContext(
             width: targetWidth,
             height: targetHeight,
-            bitsPerComponent: 8,
-            bytesPerRow: targetWidth * 4,
-            space: image.colorSpace ?? CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            preferredColorSpace: image.colorSpace
         ) else {
             return image
         }
         context.interpolationQuality = .medium
         context.draw(image, in: CGRect(x: 0, y: 0, width: targetWidth, height: targetHeight))
         return context.makeImage() ?? image
+    }
+
+    private static func makeBitmapContext(
+        width: Int,
+        height: Int,
+        preferredColorSpace: CGColorSpace?
+    ) -> CGContext? {
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue
+        if let preferredColorSpace,
+           let context = CGContext(
+               data: nil,
+               width: width,
+               height: height,
+               bitsPerComponent: 8,
+               bytesPerRow: 0,
+               space: preferredColorSpace,
+               bitmapInfo: bitmapInfo
+           ) {
+            return context
+        }
+        let fallbackSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        return CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: fallbackSpace,
+            bitmapInfo: bitmapInfo
+        )
     }
 }
 

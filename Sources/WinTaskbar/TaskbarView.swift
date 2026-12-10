@@ -814,6 +814,7 @@ private struct TaskbarAppButton: View, @MainActor Equatable {
     @State private var attentionTask: Task<Void, Never>?
     @State private var transitionAnchor: TaskbarTransitionAnchorView?
     @State private var activationTask: Task<Void, Never>?
+    @State private var previewPrefetchTask: Task<Void, Never>?
 
     static func == (lhs: TaskbarAppButton, rhs: TaskbarAppButton) -> Bool {
         lhs.item == rhs.item
@@ -911,6 +912,8 @@ private struct TaskbarAppButton: View, @MainActor Equatable {
         .onDisappear {
             activationTask?.cancel()
             activationTask = nil
+            previewPrefetchTask?.cancel()
+            previewPrefetchTask = nil
             stopAttentionPulse()
             windowPreviewPanelController.dismiss(ownerID: previewOwnerID)
             windowPeekController.hideImmediately()
@@ -923,7 +926,7 @@ private struct TaskbarAppButton: View, @MainActor Equatable {
             let windows = await windowsService.windows(forPID: pid)
             guard !Task.isCancelled,
                   windowPreviewPanelController.activeOwnerID == previewOwnerID else { return }
-            previewWindows = windows
+            if previewWindows != windows { previewWindows = windows }
         }
         .background {
             ZStack {
@@ -1082,14 +1085,36 @@ private struct TaskbarAppButton: View, @MainActor Equatable {
             hasProcess: item.processIdentifier != nil
         ) {
         case .dismiss:
+            previewPrefetchTask?.cancel()
+            previewPrefetchTask = nil
             windowPreviewPanelController.dismiss(ownerID: previewOwnerID)
         case .present:
+            prefetchPreviewWindowsIfNeeded()
             if windowPreviewPanelController.activeOwnerID != previewOwnerID {
                 windowPeekController.hideImmediately()
             }
             windowPreviewPanelController.activate(ownerID: previewOwnerID)
         case .scheduleDismissal:
+            previewPrefetchTask?.cancel()
+            previewPrefetchTask = nil
             schedulePreviewClose()
+        }
+    }
+
+    private func prefetchPreviewWindowsIfNeeded() {
+        guard let pid = item.processIdentifier else { return }
+        let cached = windowsService.cachedWindows(forPID: pid)
+        if previewWindows.isEmpty, !cached.isEmpty {
+            previewWindows = cached
+        }
+        previewPrefetchTask?.cancel()
+        previewPrefetchTask = Task { @MainActor in
+            let windows = await windowsService.windows(forPID: pid)
+            guard !Task.isCancelled else { return }
+            previewPrefetchTask = nil
+            if previewWindows != windows {
+                previewWindows = windows
+            }
         }
     }
 

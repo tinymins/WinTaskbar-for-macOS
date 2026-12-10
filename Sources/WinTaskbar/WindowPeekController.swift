@@ -1,5 +1,4 @@
 import AppKit
-import Combine
 import CoreGraphics
 
 struct WindowPeekGeometry {
@@ -186,8 +185,9 @@ final class WindowPeekController {
     private var delayedHideTask: Task<Void, Never>?
     private var orderOutTask: Task<Void, Never>?
     private var liveRefreshTask: Task<Void, Never>?
-    private var captureUpdates: AnyCancellable?
-    private var lastPresentedImage: NSImage?
+    private var lastPresentedCGImage: CGImage?
+    private var lastPresentedFrame: CGRect?
+    private var hasPresentedFrame = false
 
     init(windowsService: WindowsService) {
         self.windowsService = windowsService
@@ -217,14 +217,10 @@ final class WindowPeekController {
 
     private func present(window: WindowInfo) {
         liveRefreshTask?.cancel()
-        captureUpdates?.cancel()
-        lastPresentedImage = nil
+        resetPresentedFrameState()
         currentWindowID = window.windowID
         let generation = refreshSession.begin(windowID: window.windowID)
         let captureService = windowsService.captureService
-        captureUpdates = captureService.updates.sink { [weak self] update in
-            self?.present(update: update, window: window, generation: generation)
-        }
         liveRefreshTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 let snapshot = await captureService.capture(for: window, fullResolution: true)
@@ -232,23 +228,10 @@ final class WindowPeekController {
                       !Task.isCancelled,
                       refreshSession.isCurrent(windowID: window.windowID, generation: generation) else { return }
                 if let snapshot {
-                    let image = NSImage(
-                        cgImage: snapshot.image,
-                        size: NSSize(width: snapshot.image.width, height: snapshot.image.height)
-                    )
-                    present(
-                        update: WindowCaptureUpdate(
-                            ownerPID: window.ownerPID,
-                            snapshot: snapshot,
-                            image: image,
-                            bestResolution: true
-                        ),
-                        window: window,
-                        generation: generation
-                    )
-                } else if let update = captureService.cachedUpdate(for: window) {
-                    present(update: update, window: window, generation: generation)
-                } else if lastPresentedImage == nil {
+                    present(snapshot: snapshot, window: window)
+                } else if !hasPresentedFrame, let update = captureService.cachedUpdate(for: window) {
+                    present(cachedUpdate: update, window: window)
+                } else if !hasPresentedFrame {
                     hideImmediately()
                     return
                 }
@@ -257,19 +240,42 @@ final class WindowPeekController {
         }
     }
 
-    private func present(update: WindowCaptureUpdate, window: WindowInfo, generation: UInt64) {
+    private func present(snapshot: WindowLiveSnapshot, window: WindowInfo) {
+        guard lastPresentedCGImage !== snapshot.image || lastPresentedFrame != snapshot.frame else { return }
+        lastPresentedCGImage = snapshot.image
+        lastPresentedFrame = snapshot.frame
+        hasPresentedFrame = true
+        let image = NSImage(
+            cgImage: snapshot.image,
+            size: NSSize(width: snapshot.image.width, height: snapshot.image.height)
+        )
+        let currentWindow = WindowInfo(
+            windowID: window.windowID, title: window.title, ownerPID: window.ownerPID,
+            frame: snapshot.frame, isMinimized: window.isMinimized
+        )
+        reconcilePanels(window: currentWindow, image: image)
+        showPanels()
+    }
+
+    private func present(cachedUpdate update: WindowCaptureUpdate, window: WindowInfo) {
         guard update.ownerPID == window.ownerPID,
               update.snapshot.windowID == window.windowID,
-              refreshSession.isCurrent(windowID: window.windowID, generation: generation),
-              lastPresentedImage !== update.image,
-              update.bestResolution || lastPresentedImage == nil || window.isMinimized else { return }
-        lastPresentedImage = update.image
+              lastPresentedCGImage !== update.snapshot.image || lastPresentedFrame != update.snapshot.frame else { return }
+        lastPresentedCGImage = update.snapshot.image
+        lastPresentedFrame = update.snapshot.frame
+        hasPresentedFrame = true
         let currentWindow = WindowInfo(
             windowID: window.windowID, title: window.title, ownerPID: window.ownerPID,
             frame: update.snapshot.frame, isMinimized: window.isMinimized
         )
         reconcilePanels(window: currentWindow, image: update.image)
         showPanels()
+    }
+
+    private func resetPresentedFrameState() {
+        lastPresentedCGImage = nil
+        lastPresentedFrame = nil
+        hasPresentedFrame = false
     }
 
     private func showPanels() {
@@ -312,9 +318,7 @@ final class WindowPeekController {
         hoverSession.end()
         liveRefreshTask?.cancel()
         liveRefreshTask = nil
-        captureUpdates?.cancel()
-        captureUpdates = nil
-        lastPresentedImage = nil
+        resetPresentedFrameState()
         refreshSession.end()
         currentWindowID = nil
         orderOutTask?.cancel()
@@ -343,9 +347,7 @@ final class WindowPeekController {
         hoverSession.end()
         liveRefreshTask?.cancel()
         liveRefreshTask = nil
-        captureUpdates?.cancel()
-        captureUpdates = nil
-        lastPresentedImage = nil
+        resetPresentedFrameState()
         refreshSession.end()
         currentWindowID = nil
         releasePresentedImages()
