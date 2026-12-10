@@ -2,6 +2,13 @@
 
 All notable changes to WinTaskbar for macOS are documented here.
 
+## [0.0.49] - 2026-12-10
+
+### Fixed
+
+- When a running app has no open windows, its taskbar icon no longer shows a running indicator or an empty “No open windows” preview. Clicking the icon (or opening it from the overflow menu, Win+T, or the jump list) now opens a new window, while hidden windows and windows on other desktop Spaces remain recognized and restorable.
+- Fixed resolution flickering in full-size window peek when sharing frames with taskbar thumbnails, and eliminated panel transition flicker when moving between app previews.
+
 ## [0.0.48] - 2026-12-03
 
 ### Fixed
