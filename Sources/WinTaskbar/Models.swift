@@ -779,6 +779,7 @@ struct TaskbarItem: Identifiable, Hashable {
     let url: URL
     let isPinned: Bool
     let isRunning: Bool
+    let hasWindows: Bool
     let isActive: Bool
     let processIdentifier: pid_t?
     let badge: String?

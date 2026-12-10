@@ -41,6 +41,7 @@ final class AppDiscoveryService: ObservableObject {
     private var tracksWindowPresence = false
     private var windowRefreshTimer: AnyCancellable?
     private var windowRefreshTask: Task<Void, Never>?
+    private var delayedWindowRefreshTask: Task<Void, Never>?
     private var windowRefreshGeneration = 0
 
     init(workspace: NSWorkspace = .shared, windowsService: WindowsService = WindowsService()) {
@@ -98,6 +99,8 @@ final class AppDiscoveryService: ObservableObject {
         guard tracksWindowPresence != enabled else { return }
         tracksWindowPresence = enabled
         windowRefreshTimer = nil
+        delayedWindowRefreshTask?.cancel()
+        delayedWindowRefreshTask = nil
         if enabled {
             windowRefreshTimer = Timer.publish(every: 1, on: .main, in: .common)
                 .autoconnect()
@@ -111,12 +114,33 @@ final class AppDiscoveryService: ObservableObject {
         if enabled {
             refreshWindowPresence()
         } else {
+            windowRefreshTask?.cancel()
+            windowRefreshTask = nil
             let discovered = runningApps.map { app in
                 var app = app
                 app.hasWindows = true
                 return app
             }
             if runningApps != discovered { runningApps = discovered }
+        }
+    }
+
+    func requestWindowPresenceRefresh() {
+        guard tracksWindowPresence else { return }
+        windowRefreshGeneration &+= 1
+        refreshWindowPresence()
+    }
+
+    func scheduleWindowPresenceRefresh() {
+        guard tracksWindowPresence else { return }
+        requestWindowPresenceRefresh()
+        delayedWindowRefreshTask?.cancel()
+        delayedWindowRefreshTask = Task { @MainActor [weak self] in
+            for delay in [150, 350] {
+                try? await Task.sleep(for: .milliseconds(delay))
+                guard !Task.isCancelled else { return }
+                self?.requestWindowPresenceRefresh()
+            }
         }
     }
 
@@ -135,7 +159,7 @@ final class AppDiscoveryService: ObservableObject {
             }
             let discovered = self.runningApps.map { app in
                 var app = app
-                app.hasWindows = app.processIdentifier.map { windowsByPID[$0] != nil } ?? false
+                app.hasWindows = app.processIdentifier.map { !(windowsByPID[$0]?.isEmpty ?? true) } ?? false
                 return app
             }
             if self.runningApps != discovered { self.runningApps = discovered }
@@ -241,13 +265,15 @@ final class AppDiscoveryService: ObservableObject {
                 return nil
             }
             let running = runningByID[bundleID]
+            let hasWindows = running?.hasWindows ?? false
             return TaskbarItem(
                 bundleIdentifier: bundleID,
                 name: app.name,
                 url: app.url,
                 isPinned: pinnedSet.contains(bundleID),
                 isRunning: running != nil,
-                isActive: running?.isActive ?? false,
+                hasWindows: hasWindows,
+                isActive: (running?.isActive ?? false) && hasWindows,
                 processIdentifier: running?.processIdentifier,
                 badge: badges[bundleID]
             )
@@ -262,14 +288,23 @@ final class AppDiscoveryService: ObservableObject {
     var taskbarBundleOrder: [String] { taskbarItemOrder.bundleIDs }
 
     func open(_ item: TaskbarItem) {
-        if let pid = item.processIdentifier,
+        if item.hasWindows,
+           let pid = item.processIdentifier,
            let running = NSRunningApplication(processIdentifier: pid) {
+            running.unhide()
             running.activate(options: [.activateIgnoringOtherApps])
             return
         }
+        let running = item.processIdentifier.flatMap(NSRunningApplication.init(processIdentifier:))
+        running?.unhide()
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
-        workspace.openApplication(at: item.url, configuration: configuration)
+        workspace.openApplication(at: item.url, configuration: configuration) { [weak self] app, _ in
+            Task { @MainActor in
+                (app ?? running)?.activate(options: [.activateIgnoringOtherApps])
+                self?.scheduleWindowPresenceRefresh()
+            }
+        }
     }
 
     func quit(_ item: TaskbarItem) {

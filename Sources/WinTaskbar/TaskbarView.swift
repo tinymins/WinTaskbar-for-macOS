@@ -714,8 +714,13 @@ enum WindowPreviewHoverAction: Equatable {
 }
 
 struct WindowPreviewHoverPolicy {
-    static func action(hovering: Bool, previewsEnabled: Bool, hasProcess: Bool) -> WindowPreviewHoverAction {
-        guard previewsEnabled, hasProcess else { return .dismiss }
+    static func action(
+        hovering: Bool,
+        previewsEnabled: Bool,
+        hasProcess: Bool,
+        hasWindows: Bool = true
+    ) -> WindowPreviewHoverAction {
+        guard previewsEnabled, hasProcess, hasWindows else { return .dismiss }
         return hovering ? .present : .scheduleDismissal
     }
 }
@@ -846,6 +851,9 @@ private struct TaskbarAppButton: View, @MainActor Equatable {
                 }
                 guard !Task.isCancelled, !isTaskbarReordering(),
                       windowActivator.isCurrentActivationRequest(requestID) else { return }
+                if !windows.isEmpty != item.hasWindows {
+                    apps.requestWindowPresenceRefresh()
+                }
                 if TaskbarAppPrimaryClickPolicy.showsPreviewsImmediately(
                     windowCount: windows.count, previewsEnabled: preferences.windowPreviewsEnabled
                 ) {
@@ -909,6 +917,15 @@ private struct TaskbarAppButton: View, @MainActor Equatable {
         .onChange(of: attentionState != nil) { highlighted in
             if !highlighted { stopAttentionPulse() }
         }
+        .onChange(of: item.hasWindows) { hasWindows in
+            if !hasWindows {
+                previewPrefetchTask?.cancel()
+                previewPrefetchTask = nil
+                previewWindows = []
+                windowPreviewPanelController.dismiss(ownerID: previewOwnerID)
+                windowPeekController.hideImmediately()
+            }
+        }
         .onDisappear {
             activationTask?.cancel()
             activationTask = nil
@@ -921,11 +938,19 @@ private struct TaskbarAppButton: View, @MainActor Equatable {
         .onHover(perform: handlePreviewHover)
         .task(id: windowPreviewPanelController.activeOwnerID == previewOwnerID ? item.processIdentifier : nil) {
             guard windowPreviewPanelController.activeOwnerID == previewOwnerID,
+                  item.hasWindows,
                   let pid = item.processIdentifier else { return }
             if previewWindows.isEmpty { previewWindows = windowsService.cachedWindows(forPID: pid) }
             let windows = await windowsService.windows(forPID: pid)
             guard !Task.isCancelled,
                   windowPreviewPanelController.activeOwnerID == previewOwnerID else { return }
+            if windows.isEmpty {
+                previewWindows = []
+                windowPreviewPanelController.dismiss(ownerID: previewOwnerID)
+                windowPeekController.hideImmediately()
+                apps.requestWindowPresenceRefresh()
+                return
+            }
             if previewWindows != windows { previewWindows = windows }
         }
         .background {
@@ -935,7 +960,8 @@ private struct TaskbarAppButton: View, @MainActor Equatable {
                 }
                 if item.processIdentifier != nil {
                     WindowPreviewPanelPresenter(
-                        isPresented: windowPreviewPanelController.activeOwnerID == previewOwnerID,
+                        isPresented: windowPreviewPanelController.activeOwnerID == previewOwnerID
+                            && !previewWindows.isEmpty,
                         ownerID: previewOwnerID,
                         position: preferences.position,
                         contentSize: WindowPreviewContentGeometry.contentSize(
@@ -1048,6 +1074,7 @@ private struct TaskbarAppButton: View, @MainActor Equatable {
                 onClose: {
                     taskbarJumpListController.dismiss()
                     for window in windows { windowActivator.close(window: window) }
+                    apps.scheduleWindowPresenceRefresh()
                 },
                 onQuit: {
                     taskbarJumpListController.dismiss()
@@ -1082,7 +1109,8 @@ private struct TaskbarAppButton: View, @MainActor Equatable {
         switch WindowPreviewHoverPolicy.action(
             hovering: hovering,
             previewsEnabled: preferences.windowPreviewsEnabled,
-            hasProcess: item.processIdentifier != nil
+            hasProcess: item.processIdentifier != nil,
+            hasWindows: item.hasWindows
         ) {
         case .dismiss:
             previewPrefetchTask?.cancel()
@@ -1102,7 +1130,7 @@ private struct TaskbarAppButton: View, @MainActor Equatable {
     }
 
     private func prefetchPreviewWindowsIfNeeded() {
-        guard let pid = item.processIdentifier else { return }
+        guard item.hasWindows, let pid = item.processIdentifier else { return }
         let cached = windowsService.cachedWindows(forPID: pid)
         if previewWindows.isEmpty, !cached.isEmpty {
             previewWindows = cached
@@ -1112,6 +1140,13 @@ private struct TaskbarAppButton: View, @MainActor Equatable {
             let windows = await windowsService.windows(forPID: pid)
             guard !Task.isCancelled else { return }
             previewPrefetchTask = nil
+            if windows.isEmpty {
+                previewWindows = []
+                windowPreviewPanelController.dismiss(ownerID: previewOwnerID)
+                windowPeekController.hideImmediately()
+                apps.requestWindowPresenceRefresh()
+                return
+            }
             if previewWindows != windows {
                 previewWindows = windows
             }
@@ -1141,6 +1176,7 @@ private struct TaskbarAppButton: View, @MainActor Equatable {
         guard !remainingWindows.isEmpty else {
             previewWindows = []
             windowPreviewPanelController.dismiss(ownerID: previewOwnerID)
+            apps.scheduleWindowPresenceRefresh()
             return
         }
         previewWindows = remainingWindows
@@ -1244,7 +1280,7 @@ private struct TaskbarAppButton: View, @MainActor Equatable {
 
     @ViewBuilder
     private var runningIndicator: some View {
-        if item.isRunning {
+        if item.hasWindows {
             if preferences.activeIndicator == .underline {
                 let layout = RunningIndicatorLayout.underline(
                     position: preferences.position,

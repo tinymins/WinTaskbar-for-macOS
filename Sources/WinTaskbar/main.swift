@@ -99,6 +99,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         windowActivationHistory.onWindowChanged = { [weak self] pid in
             self?.windowSwitcherController.refreshWindowClassification(forPID: pid)
+            self?.apps.scheduleWindowPresenceRefresh()
+        }
+        windowActivator.onWindowStateMayChange = { [weak self] in
+            self?.apps.scheduleWindowPresenceRefresh()
         }
         actions.showDesktopHandler = { [weak self] in self?.showDesktopService.toggle() }
         actions.powerHandler = { [weak self] action in self?.confirmAndPerform(action) }
@@ -165,8 +169,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.externalStatusItems.setEnabled(enabled)
             }
             .store(in: &cancellables)
-        preferences.$showWindowlessApps
-            .map(!)
+        preferences.$taskbarEnabled
             .removeDuplicates()
             .sink { [weak self] enabled in
                 self?.apps.setTracksWindowPresence(enabled)

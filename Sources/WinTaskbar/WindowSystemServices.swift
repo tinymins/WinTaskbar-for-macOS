@@ -113,6 +113,7 @@ final class WindowActivationService {
     private var pendingMinimizations: [pid_t: Task<Void, Never>] = [:]
     private var activationRequestGeneration = 0
     private let isRemoteSessionActive: @MainActor () -> Bool
+    var onWindowStateMayChange: (@MainActor () -> Void)?
 
     init(
         windowsService: WindowsService,
@@ -145,7 +146,7 @@ final class WindowActivationService {
         guard !Task.isCancelled, isCurrentActivationRequest(requestID) else { return }
         guard let pid = item.processIdentifier,
               let application = NSRunningApplication(processIdentifier: pid) else {
-            NSWorkspace.shared.open(item.url)
+            reopenOrLaunchApplication(at: item.url)
             return
         }
 
@@ -154,6 +155,7 @@ final class WindowActivationService {
             application.unhide()
             application.activate(options: [.activateIgnoringOtherApps])
         }) {
+            onWindowStateMayChange?()
             return
         }
 
@@ -175,12 +177,12 @@ final class WindowActivationService {
 
         switch TaskbarAppClickPolicy.action(
             windows: windows,
-            isApplicationActive: application.isActive,
+            isApplicationActive: application.isActive && !application.isHidden,
             isSingleWindowFocused: isSingleWindowFocused,
             minimizeOnClick: minimizeOnClick
         ) {
         case .activateApplication:
-            application.activate(options: [.activateIgnoringOtherApps])
+            reopenOrLaunchApplication(at: item.url, runningApplication: application)
         case .doNothing:
             break
         case .restoreWindow, .bringWindowToFront:
@@ -204,6 +206,7 @@ final class WindowActivationService {
             application?.unhide()
             application?.activate(options: [.activateIgnoringOtherApps])
         }) {
+            onWindowStateMayChange?()
             return
         }
         raiseAccessibilityWindow(window)
@@ -218,14 +221,18 @@ final class WindowActivationService {
 
     func activateApplication(for window: WindowInfo) {
         pendingMinimizations.removeValue(forKey: window.ownerPID)?.cancel()
-        NSRunningApplication(processIdentifier: window.ownerPID)?.activate(options: [.activateIgnoringOtherApps])
+        let application = NSRunningApplication(processIdentifier: window.ownerPID)
+        application?.unhide()
+        application?.activate(options: [.activateIgnoringOtherApps])
     }
 
     @discardableResult
     func close(window: WindowInfo) -> Bool {
         guard let match = matchingWindow(for: window),
               let closeButton: AXUIElement = attribute(match, kAXCloseButtonAttribute) else { return false }
-        return AXUIElementPerformAction(closeButton, kAXPressAction as CFString) == .success
+        let closed = AXUIElementPerformAction(closeButton, kAXPressAction as CFString) == .success
+        if closed { onWindowStateMayChange?() }
+        return closed
     }
 
     nonisolated func controlCapabilities(for window: WindowInfo) -> WindowControlCapabilities {
@@ -299,8 +306,10 @@ final class WindowActivationService {
     }
 
     func openNewWindow(_ item: TaskbarItem) {
-        if item.isRunning {
-            NSRunningApplication(processIdentifier: item.processIdentifier ?? 0)?.activate(options: [.activateIgnoringOtherApps])
+        if item.isRunning && item.hasWindows {
+            let application = NSRunningApplication(processIdentifier: item.processIdentifier ?? 0)
+            application?.unhide()
+            application?.activate(options: [.activateIgnoringOtherApps])
             guard EventSynthesisPermission.canSynthesizeEvents else { return }
             let source = CGEventSource(stateID: .hidSystemState)
             let down = CGEvent(keyboardEventSource: source, virtualKey: 45, keyDown: true)
@@ -309,8 +318,25 @@ final class WindowActivationService {
             up?.flags = .maskCommand
             down?.post(tap: .cghidEventTap)
             up?.post(tap: .cghidEventTap)
+            onWindowStateMayChange?()
         } else {
-            NSWorkspace.shared.open(item.url)
+            let running = item.processIdentifier.flatMap(NSRunningApplication.init(processIdentifier:))
+            reopenOrLaunchApplication(at: item.url, runningApplication: running)
+        }
+    }
+
+    private func reopenOrLaunchApplication(
+        at url: URL,
+        runningApplication: NSRunningApplication? = nil
+    ) {
+        runningApplication?.unhide()
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
+        NSWorkspace.shared.openApplication(at: url, configuration: configuration) { [weak self] app, _ in
+            Task { @MainActor in
+                (app ?? runningApplication)?.activate(options: [.activateIgnoringOtherApps])
+                self?.onWindowStateMayChange?()
+            }
         }
     }
 
@@ -635,8 +661,12 @@ struct WindowSwitcherEligibilityCache {
         eligibleWindowIDsByPID[pid] = eligibleIDs
     }
 
-    mutating func reconcile(observedWindowIDsByPID: [pid_t: Set<CGWindowID>]) {
-        for pid in eligibleWindowIDsByPID.keys {
+    mutating func reconcile(
+        observedWindowIDsByPID: [pid_t: Set<CGWindowID>],
+        forPIDs pids: Set<pid_t>? = nil
+    ) {
+        let targetPIDs = pids ?? Set(eligibleWindowIDsByPID.keys)
+        for pid in targetPIDs {
             eligibleWindowIDsByPID[pid]?.formIntersection(observedWindowIDsByPID[pid] ?? [])
             if eligibleWindowIDsByPID[pid]?.isEmpty == true {
                 eligibleWindowIDsByPID.removeValue(forKey: pid)
@@ -827,8 +857,16 @@ final class WindowsService {
         let observedWindowIDsByPID = Dictionary(grouping: candidates, by: \.pid).mapValues {
             $0.map(\.windowID)
         }
+        let spaceSnapshot = WindowSpaceSnapshot()
+        let hiddenPIDs = Set(requestedPIDs.filter {
+            NSRunningApplication(processIdentifier: $0)?.isHidden == true
+        })
 
         let refreshedSnapshots = snapshot.accessibilitySnapshots
+        switcherEligibilityCache.reconcile(
+            observedWindowIDsByPID: observedWindowIDsByPID.mapValues(Set.init),
+            forPIDs: requestedPIDs
+        )
         storeAccessibilityWindowSnapshots(refreshedSnapshots)
         var windowsByPID: [pid_t: [WindowInfo]] = [:]
         var frontToBackWindows: [WindowInfo] = []
@@ -838,7 +876,16 @@ final class WindowsService {
             guard WindowPreviewWindowPolicy.shouldInclude(
                 windowID: candidate.windowID,
                 isOnScreen: candidate.isOnScreen,
+                hasWindowTitle: candidate.hasWindowTitle,
                 accessibilityWindows: states,
+                classifiedWindowIDs: snapshot?.classifiedWindowIDs ?? [],
+                wasPreviouslyEligible: switcherEligibilityCache.contains(
+                    candidate.windowID,
+                    forPID: candidate.pid
+                ),
+                isOnOtherSpace: !candidate.isOnScreen
+                    && spaceSnapshot?.isOnOtherSpace(candidate.windowID) == true,
+                isApplicationHidden: hiddenPIDs.contains(candidate.pid),
                 fullScreenWindowIDs: snapshot?.fullScreenWindowIDs ?? []
             ) else { continue }
             let window = WindowInfo(
@@ -1010,13 +1057,23 @@ struct WindowPreviewWindowPolicy {
     static func shouldInclude(
         windowID: CGWindowID,
         isOnScreen: Bool,
+        hasWindowTitle: Bool = true,
         accessibilityWindows: [CGWindowID: Bool]?,
+        classifiedWindowIDs: Set<CGWindowID> = [],
+        wasPreviouslyEligible: Bool = false,
+        isOnOtherSpace: Bool = false,
+        isApplicationHidden: Bool = false,
         fullScreenWindowIDs: Set<CGWindowID> = []
     ) -> Bool {
+        let isRestorable = isOnOtherSpace || isApplicationHidden || fullScreenWindowIDs.contains(windowID)
+        if !classifiedWindowIDs.contains(windowID) {
+            if wasPreviouslyEligible && isRestorable { return true }
+            if isOnOtherSpace && hasWindowTitle { return true }
+        }
         // Unavailable AX data is different from a successfully read empty list.
         guard let accessibilityWindows else { return isOnScreen }
         guard let isMinimized = accessibilityWindows[windowID] else { return false }
-        return isOnScreen || isMinimized || fullScreenWindowIDs.contains(windowID)
+        return isOnScreen || isMinimized || isRestorable
     }
 }
 
